@@ -13,6 +13,7 @@ Outputs:
   and, apart from them, the real upgrades;
 - paper/tables/incidents.tex: one row per incident of the held-out study;
 - paper/tables/check-kinds.tex: the 12 check kinds, their entries at kb-v1 and the scenario of each;
+- paper/tables/e1-added.tex: the comparison with two newer checkers, added after the results were known;
 - paper/generated/e1-macros.tex: the numbers the text quotes;
 - paper/generated/e1-numbers.provenance.json: git SHA, KB tag, and the sha256 of every input.
 
@@ -149,6 +150,61 @@ def incident_table(data: list[dict[str, str]]) -> str:
     return "\n".join([*lines, r"\bottomrule", r"\end{tabular}"]) + "\n"
 
 
+ADDED = "results/summary/e1-added"
+ADDED_TOOLS = ("KubePulse", "kube-upgrade-check", "KubePreflight")
+ADDED_TEXT = (
+    ("api_removed", "API version removed"),
+    ("readiness", "Budget or webhook blocks"),
+    ("label_removed", "Label removed"),
+    ("taint_added", "Taint added"),
+    ("field_removed", "Field or volume type removed"),
+    ("flag_removed", "Flag removed"),
+)
+
+
+def added_rows(root: Path, name: str) -> list[dict[str, str]]:
+    with (root / ADDED / f"{name}.csv").open(encoding="utf-8", newline="") as file:
+        return list(csv.DictReader(file))
+
+
+def added_table(data: list[dict[str, str]]) -> str:
+    lines = [HEADER + r"\begin{tabular}{@{}lcccc@{}}", r"\toprule"]
+    lines += [r" & Planted & \sysname & k-u-c & Preflight \\", r"\midrule"]
+    known = {c for c, _ in ADDED_TEXT}
+    if {r["Category"] for r in data} != known:
+        sys.exit("the added comparison has other categories than the paper's table")
+    for category, text in ADDED_TEXT:
+        found = [r for r in data if r["Category"] == category]
+        cells = [sum(int(r[c]) for r in found) for c in ("Planted", *ADDED_TOOLS)]
+        lines.append(" & ".join([text, *map(str, cells)]) + r" \\")
+    return "\n".join([*lines, r"\bottomrule", r"\end{tabular}"]) + "\n"
+
+
+def added_macros(root: Path) -> dict[str, str]:
+    data, objects = added_rows(root, "e1-added-summary"), added_rows(root, "e1-added-objects")
+    clean, rules = added_rows(root, "e1-added-clean"), added_rows(root, "e1-added-rules")
+    old = [r for r in objects if r["KubePreflight"].startswith("refused")]
+    lists = {(r["What"].split()[0], r["Compared with"]): r for r in rules}
+    upgrade = {k: r for (k, tool), r in lists.items() if tool == "kube-upgrade-check"}
+
+    def total(column: str) -> str:
+        return str(sum(int(r[column]) for r in data))
+
+    return {
+        "EaddPlanted": total("Planted"),
+        "EaddOurs": total("KubePulse"),
+        "EaddUpgradeCheck": total("kube-upgrade-check"),
+        "EaddPreflight": total("KubePreflight"),
+        "EaddOld": str(len(old)),
+        "EaddOldFound": str(sum("target: found" in r["KubePreflight"] for r in old)),
+        "EaddFalsePreflight": str(sum("API-001" in r["KubePreflight"] for r in clean)),
+        "EaddApiMissing": upgrade["API"]["Only the other"],
+        "EaddApiOnlyOurs": upgrade["API"]["Only KubePulse"],
+        "EaddFlagOnlyOurs": upgrade["Component"]["Only KubePulse"],
+        "EaddGatesMissing": upgrade["Feature"]["Only the other"],
+    }
+
+
 def kinds_table(kinds: Counter[str]) -> str:
     lines = [HEADER + r"\begin{tabular}{@{}llrl@{}}", r"\toprule"]
     lines += [r"Check kind & Reports an object when & $n$ & Scen. \\", r"\midrule"]
@@ -217,7 +273,7 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     root = parser.parse_args().root.resolve()
     kinds = kb_kinds(root)
-    values = macros(root, kinds)
+    values = {**macros(root, kinds), **added_macros(root)}
     text = HEADER + "".join(f"\\newcommand{{\\{k}}}{{{v}\\xspace}}\n" for k, v in values.items())
     outputs = {
         "paper/generated/e1-macros.tex": text,
@@ -226,6 +282,7 @@ def main() -> int:
         ),
         "paper/tables/incidents.tex": incident_table(rows(root, "e1-incidents")),
         "paper/tables/check-kinds.tex": kinds_table(kinds),
+        "paper/tables/e1-added.tex": added_table(added_rows(root, "e1-added-summary")),
     }
     for name, content in outputs.items():
         (root / name).write_text(content, encoding="utf-8", newline="\n")
@@ -238,6 +295,10 @@ def main() -> int:
         "inputs": {
             f"{SUMMARY}/e1-{n}.csv": hashlib.sha256((root / SUMMARY / f"e1-{n}.csv").read_bytes()).hexdigest()
             for n in used
+        }
+        | {
+            f"{ADDED}/{n}.csv": hashlib.sha256((root / ADDED / f"{n}.csv").read_bytes()).hexdigest()
+            for n in ("e1-added-summary", "e1-added-objects", "e1-added-clean", "e1-added-rules")
         },
         "outputs": sorted(outputs),
         "values": values,

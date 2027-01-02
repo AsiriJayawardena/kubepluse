@@ -66,9 +66,8 @@ test softens this, but it was thought of after the results.}
 change or approved another. The applications were minutes old and \sysname had seen them being created, which can make its list
 shorter than in a cluster that was in use before. The everyday failures were set up, not collected from practice.}
 
-\aidraft{\emph{Baselines.} We compared with three API scanners only. Newer tools check more, two of them drain blockers and
-webhooks and one the removed label~\cite{runtimez-kubeupgradecheck,kubepreflight}; we found them after the evaluation and have not run
-them, so our results do not show that \sysname finds more than they do. The scanners ran offline on files derived from each snapshot, so their live
+\aidraft{\emph{Baselines.} The registered comparison is with three API scanners only. The one with two newer checkers was added after
+the results were known and uses our own problems, one cluster each. The scanners ran offline on files derived from each snapshot, so their live
 collectors were not exercised. \emph{External validity.} The runs use few network plugins, versions
 and platforms. The incidents come from one search in English, some candidate reports could not be read,
 and published reports favour unusual causes, so our counts do not say how often upgrades fail.}

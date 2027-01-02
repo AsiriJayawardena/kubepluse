@@ -6,7 +6,7 @@ Every literature and incident search, with its date, source, number of results a
 
 **Who searched.** An AI assistant (Claude), before the novelty sentence of the paper was drafted. The author decides what the paper claims.
 
-**How.** OpenAlex (title and abstract, from 2017; it indexes IEEE, ACM, USENIX and Springer papers), arXiv, the GitHub repository search, the CNCF landscape file, and one web search engine, also limited to usenix.org. Of the papers, title and abstract were read, not the full text. Of the tools, the README or the official documentation was read on the same day; none was run.
+**How.** OpenAlex (title and abstract, from 2017; it indexes IEEE, ACM, USENIX and Springer papers), arXiv, the GitHub repository search, the CNCF landscape file, and one web search engine, also limited to usenix.org. Of the papers, title and abstract were read, not the full text. Of the tools, the README or the official documentation was read on the same day; none was run for this search (two were run afterwards: PREREG E1, amendment of 2027-01-02).
 
 **Limits.** Google Scholar and the search pages of IEEE Xplore and the ACM Digital Library were not used. Queries were in English. The pages of Chkk and Komodor were fetched and not evaluated; Plural's upgrade agent and Red Hat's planned AI risk summary were seen only in the search engine's own summary. Many of the tools are a few months old, so the picture can change before submission: search again then.
 

@@ -89,7 +89,7 @@ Among these, none reports results for a small model on ordinary CPUs inside the 
 
 ## Verified (sources opened 2027-01-02)
 
-From the logged search of the same day ([`search-log.md`](search-log.md)). Papers: title and abstract. Tools: README or official documentation, branch `main` or `master` and not a tag; none was run.
+From the logged search of the same day ([`search-log.md`](search-log.md)). Papers: title and abstract. Tools: README or official documentation, branch `main` or `master` and not a tag. kube-upgrade-check v0.2.1 and KubePreflight v1.3.1 were run later the same day (PREREG E1, amendment of 2027-01-02; `results/summary/e1-added/`); the others were not.
 
 ### Upgrade checks (RQ1)
 

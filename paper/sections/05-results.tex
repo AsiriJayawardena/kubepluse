@@ -57,6 +57,31 @@ check kind can express, such as simulating the scheduler or knowing a provider's
 the KB lacks much of what breaks clusters in public reports, above all add-ons and managed
 providers.}
 
+\begin{table}[!t]
+\caption{\aidraft{Planted risks found, with two newer checkers (added later)}}
+\label{tab:added}
+\centering
+\setlength{\tabcolsep}{4pt}
+\input{tables/e1-added.tex}
+\par\smallskip
+\parbox{\columnwidth}{\raggedright\aidraft{k-u-c: kube-upgrade-check. Preflight: KubePreflight. They are our own problems, and sixteen
+inputs were written so that \sysname reports the planted risk. For webhooks, k-u-c names every one that
+fails closed, also with two backends, and Preflight a test certificate that expires soon.}}
+\end{table}
+
+\aidraft{\emph{Two newer checkers, added later.} After the evaluation we found two open tools that look at more than API
+versions~\cite{runtimez-kubeupgradecheck,kubepreflight}, and scanned fresh clusters with all three
+(Table~\ref{tab:added}): our five scenarios, and the sixteen upgrade problems of Section~\ref{sec:method-rq3}. On removed API versions
+and disruption budgets the three are equal. In all, kube-upgrade-check named \EaddUpgradeCheck of \EaddPlanted planted risks, KubePreflight
+\EaddPreflight and \sysname \EaddOurs. The others miss above all what depends on a label, a taint or an
+annotation. KubePreflight does not accept 1.24 as a target; run for 1.25, it named \EaddOldFound of the \EaddOld objects that the 1.24
+upgrade breaks, because they mention the old label, but not the route reflectors, which live in a custom resource. It also
+called \EaddFalsePreflight objects outdated that had been written with the current API version.}
+
+\aidraft{This does not show that \sysname finds more in general, because the problems are ours. The rule lists show the other
+direction. For 1.25 to 1.37, kube-upgrade-check knows \EaddGatesMissing feature gates and \EaddApiMissing removed API versions that our KB
+lacks; our KB has \EaddFlagOnlyOurs removed flags and \EaddApiOnlyOurs API versions that it lacks.}
+
 \aidraft{\emph{Cost and determinism.} Analysis took at most \EoneCostRealMax~s on real snapshots, and
 \EoneCostBigLow to \EoneCostBigHigh~s with \EoneCostBigMemory~MiB of memory on 50,000 synthetic
 objects. Two runs agreed on all \EoneDeterminismInputs inputs.}
