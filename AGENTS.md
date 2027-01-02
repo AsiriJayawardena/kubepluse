@@ -166,7 +166,7 @@ When you add a component, add its commands to the Makefile `test` target and to 
 20. Work test-first for analyzer and detector logic. Every check kind has fixture tests; every KB entry ships positive and negative fixtures; every detector has synthetic-signal tests.
 21. Specs first. API, CRD and format changes update `docs/specs/` in the same commit. The UI's API types are generated from OpenAPI, never hand-written.
 22. Keep diffs small, one concern per change. Update docs and ADRs when behaviour or a decision changes.
-23. Pin dependencies and justify new ones in the commit message. Python 3.12 typed with mypy; Go 1.23+ with golangci-lint; TypeScript strict mode.
+23. Pin dependencies and justify new ones in the commit message. Python 3.12 typed with mypy; Go 1.26+ with golangci-lint; TypeScript strict mode.
 24. Observability of KubePulse itself: every component exposes health endpoints and its own metrics (`kubepulse_*`).
 
 ## Definition of done

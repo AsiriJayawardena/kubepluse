@@ -14,7 +14,7 @@ set -euo pipefail
 
 HELM_VERSION="v3.19.2"
 KUBECONFORM_VERSION="v0.6.7"
-GOLANGCI_LINT_VERSION="v2.1.6"
+GOLANGCI_LINT_VERSION="v2.16.0"
 # Node images for Kubernetes 1.23 need this kind release (kind-testbed skill, profile calico-rr-v1-23).
 KIND_LEGACY_VERSION="v0.20.0"
 

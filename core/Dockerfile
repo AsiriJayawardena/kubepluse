@@ -5,8 +5,8 @@
 # Runs as UID 65532 with a read-only root filesystem: the writable paths are the data directory
 # (/var/lib/kubepulse-core, the PVC) and /tmp (emptyDir), both mounted by the chart.
 
-# python:3.12-slim-bookworm (multi-arch index digest, pulled 2026-12-15).
-ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+# python:3.12-slim-bookworm (multi-arch index digest, pulled 2027-01-02; the one before lacked 18 Debian security updates).
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
 # uv is copied from the official image, pinned by multi-arch index digest (ghcr.io/astral-sh/uv:0.11.3,
 # pulled 2026-12-15), not installed with an unhashed pip.

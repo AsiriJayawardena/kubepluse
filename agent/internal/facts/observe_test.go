@@ -40,7 +40,7 @@ func copyTree(t *testing.T, src string) string {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, b, 0o600)
+		return os.WriteFile(target, b, 0o600) //nolint:gosec // G703: test fixture paths
 	})
 	if err != nil {
 		t.Fatalf("copy fixture: %v", err)
@@ -111,7 +111,7 @@ func TestPublisherObservationsAndStaticPodChanges(t *testing.T) {
 		t.Fatalf("read manifest: %v", err)
 	}
 	upgraded := strings.Replace(string(b), "kube-apiserver:v1.31.4", "kube-apiserver:v1.32.0", 1)
-	if err := os.WriteFile(manifest, []byte(upgraded), 0o600); err != nil {
+	if err := os.WriteFile(manifest, []byte(upgraded), 0o600); err != nil { //nolint:gosec // G703: test fixture path
 		t.Fatalf("write manifest: %v", err)
 	}
 	clock.Step(time.Minute)

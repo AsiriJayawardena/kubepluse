@@ -8,8 +8,9 @@
 # chart runs the agent as root with every capability dropped (it must read root-owned 0600 files
 # such as /etc/kubernetes/manifests) and the canary as 65532.
 
-# golang:1.23.12-bookworm (the last 1.23 patch) and distroless static-debian12:nonroot (multi-arch index digests, pulled 2026-12-15).
-ARG GO_IMAGE=golang:1.23.12-bookworm@sha256:167053a2bb901972bf2c1611f8f52c44d5fe7e762e5cab213708d82c421614db
+# golang:1.26.12-bookworm (pulled 2027-01-02) and distroless static-debian12:nonroot (pulled 2026-12-15), by multi-arch
+# index digest. Keep Go on a release that still gets security fixes: CI fails on a critical one that has a fix.
+ARG GO_IMAGE=golang:1.26.12-bookworm@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0
 ARG BASE_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build

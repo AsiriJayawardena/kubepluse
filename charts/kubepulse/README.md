@@ -928,12 +928,12 @@ unless your CNI loses the SNAT path to the API server.
 
 ## Supply chain
 
-Images are built from base images pinned by digest (`golang:1.23.12-bookworm`, distroless static,
+Images are built from base images pinned by digest (`golang:1.26.12-bookworm`, distroless static,
 `python:3.12-slim`); uv is copied from `ghcr.io/astral-sh/uv` pinned by digest. The CI smoke job
 generates one SPDX SBOM per image with syft (v1.57.2), uploads them as the `sbom` artifact, and
 scans each with grype (v0.122.1), both downloaded by version and SHA-256. The job fails only on
-critical findings that have a fix available (`--only-fixed --fail-on critical`); other findings
-are printed in the log. Image signing is not done yet.
+critical findings that have a fix available (`--only-fixed --fail-on critical`), after it has scanned
+every image; other findings are printed in the log. Image signing is not done yet.
 
 ## Development
 

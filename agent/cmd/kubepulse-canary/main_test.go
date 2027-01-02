@@ -108,7 +108,10 @@ func TestProberPanicKeepsServing(t *testing.T) {
 	}
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			t.Errorf("serve: %v", err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve did not stop")
 	}

@@ -300,7 +300,7 @@ func (a *agent) reportLogTemplates() *report.LogTemplates {
 	for i, t := range s.Templates {
 		out.Templates[i] = report.LogTemplate{
 			ID: t.ID, Namespace: t.Namespace, Container: t.Container, Level: t.Level, Text: t.Text,
-			FirstSeen: t.FirstSeen.UTC().Format(time.RFC3339), Count: int64(min(t.Count, math.MaxInt64)), //nolint:gosec // G115: clamped
+			FirstSeen: t.FirstSeen.UTC().Format(time.RFC3339), Count: int64(min(t.Count, math.MaxInt64)),
 		}
 	}
 	return out

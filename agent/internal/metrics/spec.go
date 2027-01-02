@@ -25,7 +25,7 @@ func (d Desc) Sample(value float64, labelValues ...string) Sample {
 	if len(d.Labels) > 0 {
 		s.Labels = make([]Label, len(d.Labels))
 		for i, name := range d.Labels {
-			s.Labels[i] = Label{Name: name, Value: labelValues[i]}
+			s.Labels[i] = Label{Name: name, Value: labelValues[i]} //nolint:gosec // G602: the lengths are equal, checked above
 		}
 	}
 	return s

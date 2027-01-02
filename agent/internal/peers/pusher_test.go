@@ -227,7 +227,7 @@ func TestPushResultCodes(t *testing.T) {
 	}
 
 	// Nothing listens on the port: unreachable.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -366,7 +366,7 @@ func TestPushSourceBindFailureFallsBack(t *testing.T) {
 
 func TestSourceDialerOnlyBindErrorsFallBack(t *testing.T) {
 	plainCalls := 0
-	plain := func(context.Context, string, string) (net.Conn, error) { plainCalls++; return nil, io.EOF } //nolint:unparam // a stand-in that fails
+	plain := func(context.Context, string, string) (net.Conn, error) { plainCalls++; return nil, io.EOF }
 	mk := func(err error) *sourceDialer {
 		return &sourceDialer{
 			bound:  func(context.Context, string, string) (net.Conn, error) { return nil, err },
@@ -478,7 +478,7 @@ func TestDeliveryStates(t *testing.T) {
 		})
 	}
 	// Nothing listens: unreachable.
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}

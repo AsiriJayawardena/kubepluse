@@ -46,7 +46,7 @@ func (c cluster) ring() ring {
 }
 
 func ipFor(i int) netip.Addr {
-	return netip.AddrFrom4([4]byte{10, byte(64 + i/65536), byte(i / 256 % 256), byte(i % 256)})
+	return netip.AddrFrom4([4]byte{10, byte(64 + i/65536), byte(i / 256 % 256), byte(i % 256)}) //nolint:gosec // G115: test clusters are small
 }
 
 // sameZone is node q's view when it knows the zones: nil without a zone label.

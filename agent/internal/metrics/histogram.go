@@ -40,7 +40,7 @@ type Histogram struct {
 // panics otherwise, which is a programming error.
 func NewHistogram(bounds []float64) *Histogram {
 	for i, b := range bounds {
-		if math.IsNaN(b) || math.IsInf(b, 0) || (i > 0 && b <= bounds[i-1]) {
+		if math.IsNaN(b) || math.IsInf(b, 0) || (i > 0 && b <= bounds[i-1]) { //nolint:gosec // G602: i > 0 is checked first
 			panic(fmt.Sprintf("metrics: histogram bounds %v must be finite and strictly increasing", bounds))
 		}
 	}
