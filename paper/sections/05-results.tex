@@ -33,7 +33,7 @@ APIs and \EoneSingleRecallCi for a single planted risk.}
 
 \aidraft{\emph{Real upgrades.} Both planted risks were found, and both nodes failed as predicted. A
 kubelet started with a flag that 1.34 removes did not come back after the upgrade, and a 1.35 kubelet
-refused to start on cgroup~v1, once we had skipped the kubeadm preflight check that stops such an
+refused to start on cgroup~v1, once the kubeadm preflight check had been skipped that stops such an
 upgrade earlier. The same runs exposed \EoneRealFalsePositives false positives:
 \EoneRealFlagFalsePositives from one entry, about a kubelet flag that kubeadm itself deletes during
 the upgrade, and \EoneRealReadinessFalsePositives from the disruption-budget rule. The low
@@ -51,7 +51,7 @@ apart who set the flag, but has not been tried on a new upgrade.}
 \aidraft{\emph{Held-out incidents.} \sysname detected \IncidentDetected of the \IncidentCount
 outages, and neither did the scanners (Table~\ref{tab:incidents}). For \IncidentKbGaps, the KB lacks
 the entry but has the check kind: a trial entry written afterwards made the check fire on the
-snapshot, in two cases only after we had adapted it. The other \IncidentModelGaps need something no
+snapshot, in two cases only after it had been adapted. The other \IncidentModelGaps need something no
 check kind can express, such as simulating the scheduler or knowing a provider's internal rules. The
 \IncidentInRange outages within the KB's version range were missed too, so age is not the only reason:
 the KB lacks much of what breaks clusters in public reports, above all add-ons and managed
@@ -64,23 +64,23 @@ providers.}
 \setlength{\tabcolsep}{4pt}
 \input{tables/e1-added.tex}
 \par\smallskip
-\parbox{\columnwidth}{\raggedright\aidraft{k-u-c: kube-upgrade-check. Preflight: KubePreflight. They are our own problems, and sixteen
+\parbox{\columnwidth}{\raggedright\aidraft{k-u-c: kube-upgrade-check. Preflight: KubePreflight. The problems are the author's own, and sixteen
 inputs were written so that \sysname reports the planted risk. For webhooks, k-u-c names every one that
 fails closed, also with two backends, and Preflight a test certificate that expires soon.}}
 \end{table}
 
-\aidraft{\emph{Two newer checkers, added later.} After the evaluation we found two open tools that look at more than API
-versions~\cite{runtimez-kubeupgradecheck,kubepreflight}, and scanned fresh clusters with all three
-(Table~\ref{tab:added}): our five scenarios, and the sixteen upgrade problems of Section~\ref{sec:method-rq3}. On removed API versions
+\aidraft{\emph{Two newer checkers, added later.} Two open tools that look at more than API
+versions~\cite{runtimez-kubeupgradecheck,kubepreflight} were found after the evaluation. All three scanned fresh clusters
+(Table~\ref{tab:added}): five scenarios, and the sixteen upgrade problems of Section~\ref{sec:method-rq3}. On removed API versions
 and disruption budgets the three are equal. In all, kube-upgrade-check named \EaddUpgradeCheck of \EaddPlanted planted risks, KubePreflight
 \EaddPreflight and \sysname \EaddOurs. The others miss above all what depends on a label, a taint or an
 annotation. KubePreflight does not accept 1.24 as a target; run for 1.25, it named \EaddOldFound of the \EaddOld objects that the 1.24
 upgrade breaks, because they mention the old label, but not the route reflectors, which live in a custom resource. It also
 called \EaddFalsePreflight objects outdated that had been written with the current API version.}
 
-\aidraft{This does not show that \sysname finds more in general, because the problems are ours. The rule lists show the other
-direction. For 1.25 to 1.37, kube-upgrade-check knows \EaddGatesMissing feature gates and \EaddApiMissing removed API versions that our KB
-lacks; our KB has \EaddFlagOnlyOurs removed flags and \EaddApiOnlyOurs API versions that it lacks.}
+\aidraft{This does not show that \sysname finds more in general, because the problems are the author's own. The rule lists show the other
+direction. For 1.25 to 1.37, kube-upgrade-check knows \EaddGatesMissing feature gates and \EaddApiMissing removed API versions that the KB
+lacks; the KB has \EaddFlagOnlyOurs removed flags and \EaddApiOnlyOurs API versions that it lacks.}
 
 \aidraft{\emph{Cost and determinism.} Analysis took at most \EoneCostRealMax~s on real snapshots, and
 \EoneCostBigLow to \EoneCostBigHigh~s with \EoneCostBigMemory~MiB of memory on 50,000 synthetic
@@ -108,7 +108,7 @@ three runs per scenario, the 95\% interval for a recall of 3/3 is still \EtwoOne
 
 \aidraft{\emph{Comparing cohorts is not faster.} In S4 the cohort detector named the upgraded node and no other, but
 \EtwoCohortLaterLow to \EtwoCohortLaterHigh~s later than the fixed limits, because it needs several windows after the
-upgrade. The hypothesis does not hold; we had registered that we expected this. What cohort and step mode add is the
+upgrade. The hypothesis does not hold; this expectation had been registered. What cohort and step mode add is the
 link to the upgrade: in all \EtwoRaisedRuns upgrade runs with a fault, the recommendation rose to \emph{pause} after
 \EtwoRaisedLow to \EtwoRaisedHigh~s and named the right node or step.}
 
@@ -135,8 +135,8 @@ through its missing heartbeat, although the metrics store had stopped with it.}
 because it reached the metrics store by its DNS name; it now uses the address, scores missed windows
 late and falls back on the agents' reports. S5 still misses one required item, since step mode aligns
 only with rollout steps, not with a configuration edit. In the first S7 run no detector fired, because
-a container in back-off restarts too rarely to move its node's average; we added features for OOM
-kills and for the worst container.}
+a container in back-off restarts too rarely to move its node's average; features for OOM
+kills and for the worst container were added.}
 
 \subsection{RQ3: Repairs by the Model}
 \label{sec:results-rq3}
@@ -157,7 +157,7 @@ fix; ``code'': the list was empty and no model was asked. $^{\dagger}$Added afte
 \EthreeFixableAnswers answers was right; with the evidence, \EthreeG (Table~\ref{tab:rq3}). The mean difference per problem is
 \EthreeGminusU, a yes by the registered rule. It rests on five problems: one label, one taint, one removed API version and both disruption budgets. The exact
 test does not confirm it ($p=\EthreeGminusUp$), and five answers to one question mostly agree, so the number of problems
-counts and not the number of answers. We therefore say that the results \emph{suggest} a benefit, not that they show one. With our own hint at the fix added,
+counts and not the number of answers. The results therefore \emph{suggest} a benefit and do not show one. With the KB's own hint at the fix added,
 \EthreeH answers were right.}
 
 \aidraft{\emph{Most of the gain comes from naming the problem.} In the added test, one line that says what the upgrade changes
@@ -174,7 +174,7 @@ a policy webhook fail open, and took the system namespace out of the reach of an
 
 \aidraft{\emph{Checks do not prove a repair.} Of the \EthreePassing changes that passed all of \sysname's checks,
 \EthreePassingWrong did not work in a real cluster. And when no change could help, the model wrote one anyway: it never said so
-in \EthreeNoFixAnswers answers, although the instructions ask for it. Both results support a decision that we had made before: \sysname never applies
+in \EthreeNoFixAnswers answers, although the instructions ask for it. Both results support a decision made before the tests: \sysname never applies
 a change that the model wrote.}
 
 \aidraft{\emph{Picking works, and fixed rules do it as well.} When code computes the changes, \EthreeL answers were right and none was

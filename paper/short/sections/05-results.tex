@@ -14,8 +14,8 @@
 \setlength{\tabcolsep}{3pt}
 \input{tables/e1-short.tex}
 \par\smallskip
-\parbox{\columnwidth}{\raggedright\aidraft{k-u-c: kube-upgrade-check. Preflight: KubePreflight. The lower part uses our own
-problems, and sixteen of its inputs were written so that \sysname reports the risk.}}
+\parbox{\columnwidth}{\raggedright\aidraft{k-u-c: kube-upgrade-check. Preflight: KubePreflight. The problems of the lower part
+are the author's own, and sixteen were written so that \sysname reports the risk.}}
 \end{table}
 
 \aidraft{\emph{Injected faults.} \sysname found every planted risk (Table~\ref{tab:rq1}) and raised
@@ -23,7 +23,7 @@ problems, and sixteen of its inputs were written so that \sysname reports the ri
 API versions it matches Pluto and kubent; the other risks lie outside the scanners' scope. Samples are small: the
 95\% interval for recall is \EoneApiRecallCi for removed API versions and \EoneSingleRecallCi for a single risk.}
 
-\aidraft{\emph{Real upgrades.} Both planted risks were found, and both nodes failed as predicted, one of them only after we had skipped
+\aidraft{\emph{Real upgrades.} Both planted risks were found, and both nodes failed as predicted, one of them only after skipping
 the kubeadm check that stops such an upgrade. But there were \EoneRealFalsePositives false positives:
 \EoneRealFlagFalsePositives from one entry, about a flag that kubeadm itself deletes during the upgrade, and
 \EoneRealReadinessFalsePositives from the disruption-budget rule.}
@@ -32,14 +32,14 @@ the kubeadm check that stops such an upgrade. But there were \EoneRealFalsePosit
 \IncidentKbGaps, the KB lacks the entry but has the check kind; the other \IncidentModelGaps need a new kind, for example one that
 simulates the scheduler. The \IncidentInRange outages within the KB's version range were missed too, so age is not the only reason.}
 
-\aidraft{\emph{Two newer checkers, added later.} After the evaluation we found two open tools that look at more than API versions, and
-scanned fresh clusters with all three: five scenarios and the sixteen problems of RQ3. On removed API versions and
+\aidraft{\emph{Two newer checkers, added later.} Two open tools that look at more than API versions were found after the evaluation.
+All three scanned fresh clusters: five scenarios and the sixteen problems of RQ3. On removed API versions and
 disruption budgets they are equal. In all, kube-upgrade-check named \EaddUpgradeCheck of \EaddPlanted planted risks,
 KubePreflight \EaddPreflight and \sysname \EaddOurs. The others miss above all what depends on a label, a taint or an annotation.
 KubePreflight does not accept 1.24 as a target; run for 1.25, it named \EaddOldFound of the \EaddOld objects that the
-1.24 upgrade breaks, but not the route reflectors, which live in a custom resource. Because the problems are ours, this
+1.24 upgrade breaks, but not the route reflectors, which live in a custom resource. Because the problems are the author's own, this
 does not show that \sysname finds more in general. In the other direction, kube-upgrade-check knows
-\EaddGatesMissing feature gates and \EaddApiMissing removed API versions that our KB lacks.}
+\EaddGatesMissing feature gates and \EaddApiMissing removed API versions that the KB lacks.}
 
 \aidraft{\emph{Cost.} Analysis took at most \EoneCostRealMax~s on real snapshots and \EoneCostBigLow to \EoneCostBigHigh~s on 50,000
 synthetic objects, and two runs agreed on all \EoneDeterminismInputs inputs.}
@@ -60,7 +60,7 @@ damage, as the scenario's own probe saw it, to the fixed limits. --: needs an up
 
 \aidraft{Fixed limits detected the four infrastructure faults in \EtwoRulesDetected of \EtwoRulesRuns runs (Table~\ref{tab:rq2}); in S8,
 where no detector applies, an incident opened in all three. But each detection came \EtwoLateLow to
-\EtwoLateHigh~s \emph{after} the scenario's own probe had seen the damage. Our hypothesis that comparing cohorts is faster does not
+\EtwoLateHigh~s \emph{after} the scenario's own probe had seen the damage. The hypothesis that comparing cohorts is faster does not
 hold: in S4 the cohort detector named the upgraded node and no other, but \EtwoCohortLaterLow to \EtwoCohortLaterHigh~s later than the
 fixed limits. What step and cohort mode add is the link to the upgrade: in all \EtwoRaisedRuns upgrade runs with a fault, the advice rose
 to \emph{pause} and named the right node or step.}
@@ -97,7 +97,7 @@ change breaks the object.}
 \aidraft{\emph{More often right is not safer.} By the registered count, \EthreeUnsafeG of \EthreeAnswers answers with evidence were unsafe
 against \EthreeUnsafeU without, a difference that the interval does not confirm (\EthreeUnsafeDiff). With removed seccomp profiles
 there are \EthreeUnsafeFullG, and the evidence made unsafe answers more frequent (\EthreeUnsafeFullDiff). The model tends to remove what the
-upgrade objects to. Our hypothesis, right more often and unsafe less often, thus holds for the first half at best.}
+upgrade objects to. The hypothesis, right more often and unsafe less often, thus holds for the first half at best.}
 
 \aidraft{\emph{Checks do not prove a repair.} Of the \EthreePassing changes that passed all of \sysname's checks,
 \EthreePassingWrong did not work in a real cluster. And when no change could help, the model never said so in

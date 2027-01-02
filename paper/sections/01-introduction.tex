@@ -17,7 +17,7 @@ March 2023, Reddit upgraded a production cluster from Kubernetes 1.23 to 1.24. I
 reflectors were chosen by the node label \texttt{node-role.kubernetes.io/master}, which the
 upgrade removed; BGP peering collapsed, pod networking failed across the cluster for 314 minutes,
 and the team had to restore from backup~\cite{reddit-piday}. Table~\ref{tab:terms} explains the
-abbreviations and Kubernetes terms that we use.}
+abbreviations and Kubernetes terms used here.}
 
 \begin{table}[!t]
 \caption{\aidraft{Abbreviations and terms}}
@@ -26,7 +26,7 @@ abbreviations and Kubernetes terms that we use.}
 \input{tables/abbreviations.tex}
 \end{table}
 
-\aidraft{Three properties of this failure motivate our work. First, the risk lived in
+\aidraft{Three properties of this failure motivate this work. First, the risk lived in
 configuration, as a selector that depended on a label, rather than in an API version or in any
 metric that looked abnormal before the upgrade. Second, once the first control-plane node was
 upgraded, routes were lost on every node within minutes~\cite{reddit-piday}, leaving almost no
@@ -36,13 +36,13 @@ the pod network goes dark exactly when that network fails.}
 \aidraft{Existing tools cover parts of this space. The best-known scanners check for deprecated API
 versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}; newer ones also check settings, drain blockers and
 labels in use~\cite{runtimez-kubeupgradecheck,kubepreflight}; and safe-deployment analytics judge software rollouts by
-their runtime effects~\cite{li2020gandalf,zhao2021scwarn}. What we did not find is a tool that works out what the removal of
+their runtime effects~\cite{li2020gandalf,zhao2021scwarn}. No tool was found that works out what the removal of
 a label or a new taint does to the objects that depend on it, or a measurement of how well a language model repairs
 upgrade problems (Section~\ref{sec:related}).}
 
-\aidraft{We present \sysname, an installable plugin that asks three questions about a change.
+\aidraft{This paper presents \sysname, an installable plugin that asks three questions about a change.
 \emph{Before} an upgrade, which objects will the target version break? \emph{During} the rollout,
-is it failing? \emph{Afterwards}, what happened, and what would fix it? Our research questions follow them:}
+is it failing? \emph{Afterwards}, what happened, and what would fix it? The research questions follow them:}
 
 \aidraft{\begin{itemize}[\IEEEsetlabelwidth{RQ2}]
 \item[RQ1] Can configuration-graph analysis predict upgrade breakage before the upgrade, compared
@@ -56,9 +56,9 @@ what false-positive cost?
 system is built and protected, so the knowledge base, the evidence and the language model all run inside the
 cluster, and no outside service is needed. \emph{The plugin stays cheap.} The model is small and runs on ordinary CPUs,
 so that a monitoring tool does not need a graphics card. A small model knows little and
-makes mistakes. We therefore give it evidence about the problem instead of relying on what it remembers, and let
-code compute what it may choose from. Larger or hosted models can be connected through the same interface; we do not
-evaluate them here.}
+makes mistakes. It therefore gets evidence about the problem instead of relying on what it remembers, and
+code computes what it may choose from. Larger or hosted models can be connected through the same interface; they are not
+evaluated here.}
 
 \aidraft{The paper contributes:
 \begin{itemize}[\IEEEsetlabelwidth{C4}]
@@ -77,5 +77,5 @@ them \IncidentCount held-out public outages and a judge that tries every propose
 \aidraft{The results point to one idea: known problems can be computed, and the same knowledge then helps to repair
 them. The analysis found every planted risk, but \IncidentDetected of the held-out outages, mostly because its KB does
 not describe them. The model solved \EthreeSolvedG of twelve upgrade problems when it was shown the evidence, and
-\EthreeSolvedU when it saw the object alone. Its own changes were often wrong even when they passed our checks, which
-supports our decision that \sysname never applies them.}
+\EthreeSolvedU when it saw the object alone. Its own changes were often wrong even when they passed all checks, which
+supports the decision that \sysname never applies them.}

@@ -133,7 +133,7 @@ e4 overhead: ## Experiments (Phases 2-3)
 	@echo "$@: not available yet (see docs/roadmap.md)"; exit 2
 
 # ---------------------------------------------------------------- paper (scse-paper skill)
-.PHONY: paper paper-submit paper-short paper-short-submit
+.PHONY: paper paper-submit paper-short paper-short-submit paper-short-named
 paper: ## Build the anonymous paper draft (paper/build/main.pdf); latexmk, or TeX Live through Docker
 	bash hack/paper.sh draft
 
@@ -145,3 +145,6 @@ paper-short: ## Build the 6-page version (paper/short/build/main.pdf) from the s
 
 paper-short-submit: ## Submission build of the 6-page version, with the same checks as paper-submit
 	bash hack/paper.sh submit short
+
+paper-short-named: ## The 6-page version with the author's details, to look at; never submit it for review
+	bash hack/paper.sh named short

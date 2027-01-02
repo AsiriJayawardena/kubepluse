@@ -9,26 +9,26 @@
 
 \aidraft{\emph{A useful helper within limits, not an autonomous one.} The evaluation shows one division of work that fits a small
 model. Code finds the problem and computes what may be changed; the model chooses and explains; a person approves; and code
-watches and undoes. Each step covers a weakness that we measured: the model does little without evidence, writes changes that pass
+watches and undoes. Each step covers a measured weakness: the model does little without evidence, writes changes that pass
 checks and still fail, and does not say when nothing can help. Within these limits, a model with seven billion parameters on
 ordinary CPUs gives usable help in about half a minute, and no cluster data leaves the cluster.}
 
-\aidraft{\emph{A small model is a choice, not a limit of the design.} We kept the model small so that the plugin costs little and
+\aidraft{\emph{A small model is a choice, not a limit of the design.} The model was kept small so that the plugin costs little and
 works without an outside service. A larger model, in the cluster or hosted, connects through the same interface and may write better
-changes; most room for it is where our model was weakest, in writing changes and in refusing. We have not tested this, and it has a
+changes; most room for it is where the tested model was weakest, in writing changes and in refusing. This has not been tested, and it has a
 price: more hardware, or redacted cluster data that leaves the cluster. The approval, the checks and the undo would stay the same.}
 
 \aidraft{\emph{The KB has to be kept up to date.} The analyzer knows only what someone has written down. Every
 release of Kubernetes or an add-on needs new entries, each with a source and a check by hand, and an outdated KB
-fails silently: its report is just shorter. Our incident study shows the cost: \IncidentDetected of the
+fails silently: its report is just shorter. The incident study shows the cost: \IncidentDetected of the
 \IncidentCount outages was detected, although \IncidentKbGaps fit an existing check kind and lacked only an entry. The
 other \IncidentModelGaps need a new kind of check, and a change that no document mentions stays invisible. An
 operator should therefore read an empty report as ``no known risk'', not as ``safe''. A language model could draft
-entries from release notes for a person to verify; we have not evaluated that.}
+entries from release notes for a person to verify; that has not been evaluated.}
 
 \aidraft{\emph{Detection needs a symptom.} The detectors compare measurements, so they can limit how far a failing
 rollout spreads but cannot prevent its first failure. Cohort mode also needs upgraded and pending nodes side by
-side, which very small clusters hardly offer. In our runs, fixed limits were faster. On managed services the
+side, which very small clusters hardly offer. In the runs, fixed limits were faster. On managed services the
 control-plane nodes are hidden, so checks on them report ``unknown''.}
 
 \aidraft{\emph{Causes come from simple rules.} The incident engine links the changes of the preceding 30
@@ -58,7 +58,7 @@ gap labels before the runs limits this bias but does not remove it.}
 
 \aidraft{\emph{Few problems, one view.} Twelve repairable problems in six pairs, and three runs per runtime scenario, can show only large
 differences. One coding-agent session wrote the sixteen upgrade problems and the ten everyday failures, and the author approved them, so the choice of problems and of right answers reflects one
-view. One model, one quantization and one temperature were tested. The evidence comes from our own KB, so the results show
+view. One model, one quantization and one temperature were tested. The evidence comes from \sysname's own KB, so the results show
 the case in which an entry exists. \emph{The instruction} forbids outside knowledge and is hard on the question without evidence; the added
 test softens this, but it was thought of after the results.}
 
@@ -67,7 +67,7 @@ change or approved another. The applications were minutes old and \sysname had s
 shorter than in a cluster that was in use before. The everyday failures were set up, not collected from practice.}
 
 \aidraft{\emph{Baselines.} The registered comparison is with three API scanners only. The one with two newer checkers was added after
-the results were known and uses our own problems, one cluster each. The scanners ran offline on files derived from each snapshot, so their live
+the results were known and uses the author's own problems, one cluster each. The scanners ran offline on files derived from each snapshot, so their live
 collectors were not exercised. \emph{External validity.} The runs use few network plugins, versions
 and platforms. The incidents come from one search in English, some candidate reports could not be read,
-and published reports favour unusual causes, so our counts do not say how often upgrades fail.}
+and published reports favour unusual causes, so the counts do not say how often upgrades fail.}

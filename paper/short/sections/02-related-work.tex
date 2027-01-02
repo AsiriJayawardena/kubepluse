@@ -8,7 +8,7 @@ systems~\cite{zhang2021upgrade}. For Kubernetes, Pluto, kubent and kubepug find 
 versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}. kube-upgrade-check adds component settings and add-on
 versions~\cite{runtimez-kubeupgradecheck}; KubePreflight adds drain blockers, fail-closed webhooks and uses of the old
 \texttt{master} label~\cite{kubepreflight}. Vendors scan clusters against their own
-lists~\cite{aws-eksinsights,chkk-platform}. Our search found no published evaluation of these tools. At run time, Gandalf and
+lists~\cite{aws-eksinsights,chkk-platform}. The search found no published evaluation of these tools. At run time, Gandalf and
 SCWarn judge software rollouts by their effects~\cite{li2020gandalf,zhao2021scwarn}.}
 
 \aidraft{\emph{Repairs by a language model.} That context helps has been measured before: with the live service graph, security
@@ -42,7 +42,7 @@ Effect: works out what a change does to where pods or agents run. Rollout: detec
 \end{table}
 
 \aidraft{\emph{What is different here.} The parts of \sysname have relatives, and so has their combination
-(Table~\ref{tab:related}). To our knowledge, none of the tools and papers that we reviewed (searched on 2 January 2027)
-describes working out which nodes an object still reaches after an upgrade removes a label or adds a taint, including
-selectors in custom resources. Nor did we find a study that measures how well a model repairs \emph{upgrade} problems, or
+(Table~\ref{tab:related}). None of the tools and papers reviewed (searched on 2 January 2027)
+was found to work out which nodes an object still reaches after an upgrade removes a label or adds a taint, including
+selectors in custom resources. Nor was a study found that measures how well a model repairs \emph{upgrade} problems, or
 that separates naming a problem from giving evidence about it.}

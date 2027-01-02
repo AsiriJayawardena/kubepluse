@@ -55,6 +55,8 @@ paper/**/*.pdf
 !paper/figures/**/*.pdf
 paper/build/
 paper/short/build/
+paper/build-named/
+paper/short/build-named/
 paper/build-mode.tex
 paper/build-latexmk.out
 

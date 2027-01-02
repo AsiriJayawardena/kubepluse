@@ -10,8 +10,9 @@ submit mode any problem fails (exit 1). Checks:
 - undefined references and citations
 - overfull boxes wider than 1 pt
 - abstract at most 300 words; at most 5 keywords
-- submit only: no reference marked UNVERIFIED, empty PDF author metadata, and none of the git
-  user's name or e-mail in the sources (only file names are printed, never the matched text)
+- submit only: no reference marked UNVERIFIED, empty PDF author metadata, none of the git user's name
+  or e-mail in the sources (only file names are printed, never the matched text), and author.tex, which
+  holds the author's details for the camera-ready version, was not loaded by the build
 """
 
 from __future__ import annotations
@@ -133,10 +134,13 @@ def main() -> int:
         main_tex = (paper / "main.tex").read_text(encoding="utf-8")
         if "pdfauthor={}" not in main_tex.replace(" ", ""):
             problems.append("main.tex must keep pdfauthor={} (empty PDF author metadata)")
+        if "KP-AUTHOR-DETAILS-LOADED" in log_path.read_text(encoding="utf-8", errors="replace"):
+            problems.append("the build loaded author.tex, so the paper names its author: build it again with submit")
         identity = [t.lower() for t in git_identity()]
         sources = {*paper.rglob("*.tex"), shared / "refs.bib"}
         for folder in ("tables", "generated"):
             sources.update((shared / folder).glob("*.tex"))
+        sources.discard(shared / "author.tex")
         leaks = sorted(
             {
                 str(p.relative_to(shared))

@@ -9,25 +9,25 @@ before their first run. Later changes and additions are named.}
 \subsection{RQ1: Pre-Change Analysis}
 \label{sec:method-rq1}
 
-\aidraft{We built \ScenCatalogueCount scenarios, each with a ground-truth file written before its scripts, a fault run and a
+\aidraft{There are \ScenCatalogueCount scenarios, each with a ground-truth file written before its scripts, a fault run and a
 control run. \emph{Tier~1} runs on kind, which runs clusters in containers, and injects the state change that an upgrade causes.
-\emph{Tier~2} upgrades real kubeadm clusters on virtual machines; its outcomes were known before the freeze, so we report them apart. The
+\emph{Tier~2} upgrades real kubeadm clusters on virtual machines; its outcomes were known before the freeze and are reported apart. The
 baselines are Pluto v5.24.7, kubent 0.7.3 and kubepug v1.7.1, which scan API versions by design. Every tool gets the same
 snapshot, and a report outside the ground truth is a false positive.}
 
-\aidraft{\emph{Held-out outages.} Scenarios written by the KB's author can flatter the KB, so we searched for public reports of
-outages that an upgrade triggered~\cite{hjacobs-failurestories}, with criteria fixed before the search, and rebuilt
-\IncidentCount of them as snapshots. The Reddit outage is excluded, because it shaped the design. The label that a miss would
+\aidraft{\emph{Held-out outages.} Scenarios written by the KB's author can flatter the KB. A search for public reports of
+outages that an upgrade triggered~\cite{hjacobs-failurestories}, with criteria fixed beforehand, therefore gave
+\IncidentCount outages, which were rebuilt as snapshots. The Reddit outage is excluded, because it shaped the design. The label that a miss would
 get was fixed before any tool ran: \emph{KB gap} if an existing check kind fits the change, else \emph{model gap}.}
 
 \subsection{RQ2: Runtime Detection}
 \label{sec:method-rq2}
 
-\aidraft{We made \EtwoRuns runs, each on a fresh kind cluster: five scenarios (Table~\ref{tab:rq2}) with three fault and three control runs each, after
+\aidraft{There were \EtwoRuns runs, each on a fresh kind cluster: five scenarios (Table~\ref{tab:rq2}) with three fault and three control runs each, after
 four healthy hours under a changing load. S1 and S4 run during a real upgrade between two patch versions, and the
 fault is added where the real one would act. The baseline is a detector with fixed limits; no threshold was fitted. A fault counts as detected when a detector names the right node and a measure that the fault
 affects within 15 minutes, or 10 without an upgrade, and any alarm in healthy time is a false alarm. With three runs per
-cell, we report no significance test.}
+cell, no significance test is reported.}
 
 \subsection{RQ3: Repairs by the Model}
 \label{sec:method-rq3}
@@ -44,7 +44,7 @@ question is asked with five seeds.}
 
 \aidraft{\emph{Judging.} Each of the \EthreeChanges different changes was applied to a fresh cluster, which then got the change that
 the upgrade makes. A change is right only if the case's own check passes, nothing became smaller or lost protection, and
-nothing else was touched; a problem is solved when at least three of five answers are right. We compare shares per
+nothing else was touched; a problem is solved when at least three of five answers are right. Shares are compared per
 problem, with 95\% intervals from resampling problems.}
 
 \aidraft{\emph{In the cluster.} Fourteen further runs install \sysname with the model, cause one of four upgrade problems or ten
@@ -52,6 +52,6 @@ everyday failures, and let a script approve what the model picks. To test the un
 that is known to be wrong: three kinds, five runs each.}
 
 \aidraft{\emph{Changed or added later.} Two of these kinds were set up wrongly, so \EthreePlantedTries tries ended before anything was
-approved; we corrected this before the results were analysed. A check of the results then found that our count of unsafe
-answers misses a removed seccomp profile, so we give both counts. We also added mode T: mode U with one more line, the title of the
+approved; this was corrected before the results were analysed. A check of the results then found that the count of unsafe
+answers misses a removed seccomp profile, so both counts are given. Mode T was also added: mode U with one more line, the title of the
 KB entry, which names the problem and no fix.}

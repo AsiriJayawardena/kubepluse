@@ -4,7 +4,7 @@
 \begin{abstract}
 \aidraft{Kubernetes upgrades can break clusters in ways that API-deprecation scanners do not
 model: a node label disappears, a taint appears or a flag is removed, and workloads that relied on
-it fail. We present \sysname, a plugin that computes such breakage before an upgrade, watches the
+it fail. This paper presents \sysname, a plugin that computes such breakage before an upgrade, watches the
 rollout and helps to repair what fails, without sending cluster data to an outside service. Typed,
 source-quoted entries of a knowledge base are evaluated against a graph of the cluster, and only
 objects whose behaviour would change are reported. For repairs, a small language model runs on ordinary
@@ -16,7 +16,7 @@ held-out public outages, mostly for lack of an entry. At run time, fixed limits 
 infrastructure fault without a false alarm, but only after the damage had begun. For repairs, the results suggest
 that evidence helps: with it, the model solved \EthreeSolvedG of twelve upgrade problems, and \EthreeSolvedU without it. In a
 test added later, one line that names the problem accounted for most of this gain. Of the written changes that
-passed our checks, about half did not work. This supports the design of \sysname, which applies only changes that code has
+passed all checks, about half did not work. This supports the design of \sysname, which applies only changes that code has
 computed, after a person's approval, and undoes them when they fail; all \EthreePlanted planted wrong changes were undone exactly.}
 \end{abstract}
 

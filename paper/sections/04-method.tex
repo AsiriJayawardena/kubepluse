@@ -10,7 +10,7 @@
 \subsection{Scenarios and Testbed}
 \label{sec:method-testbed}
 
-\aidraft{We built \ScenCatalogueCount scenarios, each with a ground-truth file written before its
+\aidraft{There are \ScenCatalogueCount scenarios, each with a ground-truth file written before its
 scripts, a fault run and a control run. Seven plant a risk that an upgrade triggers (S1--S3, S6, S9, S11
 and S13, Table~\ref{tab:check-kinds}), six a failure that shows only at run time (S4, S5, S7, S8, S14
 and S15, Table~\ref{tab:runtime-runs}), and S10 is a clean upgrade; S12 was withdrawn before any run.
@@ -25,18 +25,18 @@ cloud virtual machines.}
 defaults) that Pluto and kubent miss, with a low false-positive rate.'' The baselines are Pluto
 v5.24.7, kubent 0.7.3 and kubepug
 v1.7.1~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}, which scan API versions by design.
-Every tool gets the same snapshot. We count (object, category, target version) units;
+Every tool gets the same snapshot. The units counted are (object, category, target version);
 one outside the ground truth is a false positive. No Tier~1
 scenario plants a changed default, so that part is not tested.}
 
 \aidraft{Hypotheses, units, matching rules and exclusions were frozen in version control before the
 first evaluation run, and the KB was frozen under a tag. The Tier~2 outcomes were known before that
-freeze, so we report them apart.}
+freeze and are reported apart.}
 
-\aidraft{\emph{Held-out incidents.} Scenarios written by the KB's author can flatter the KB, so we
-searched for public reports of outages that an upgrade of Kubernetes or an add-on
-triggered~\cite{hjacobs-failurestories}, with criteria fixed before the search, and rebuilt
-\IncidentCount of them as snapshots. The Reddit outage is excluded, because it shaped the design. The
+\aidraft{\emph{Held-out incidents.} Scenarios written by the KB's author can flatter the KB. A
+search for public reports of outages that an upgrade of Kubernetes or an add-on
+triggered~\cite{hjacobs-failurestories}, with criteria fixed beforehand, therefore gave
+\IncidentCount outages, which were rebuilt as snapshots. The Reddit outage is excluded, because it shaped the design. The
 snapshots, and the label that a miss would get, were committed before any tool ran on them:
 \emph{KB gap} if an existing check kind could express the change, else \emph{model gap}.}
 
@@ -44,7 +44,7 @@ snapshots, and the label that a miss would get, were committed before any tool r
 \label{sec:method-metrics}
 
 \aidraft{The hypothesis is that ``comparing upgraded and not-yet-upgraded node cohorts detects
-failures faster than static thresholds.'' We made \EtwoRuns runs, each on a fresh kind cluster on a cloud machine that
+failures faster than static thresholds.'' There were \EtwoRuns runs, each on a fresh kind cluster on a cloud machine that
 did nothing else: five scenarios, each with three fault and three control runs. S1 and S4 run during a real upgrade between
 two patch versions, of the control plane and of a worker, and the fault is added at the point where the real one would act. S5, S7 and S8 involve no upgrade and
 also test whether \sysname wrongly blames one. Every run first watches the healthy cluster for four hours under a
@@ -53,13 +53,13 @@ changing background load.}
 \aidraft{The baseline is a detector with fixed limits, such as a probe success below one half or a container that ran out of
 memory. All thresholds are the shipped defaults; none was fitted. A fault counts as detected when a detector
 names the right node and a measure that the fault affects, within 15 minutes, or 10 without an upgrade. Any alarm in healthy
-time is a false alarm. With three runs per cell, we report counts and times and no significance test.}
+time is a false alarm. With three runs per cell, counts and times are reported and no significance test.}
 
 \subsection{RQ3: Repairs by the Model}
 \label{sec:method-rq3}
 
 \aidraft{The hypothesis is that ``grounded suggestions are correct more often and unsafe less often than ungrounded
-ones.'' We test it on sixteen upgrade problems: two each for a removed label, a new taint, a removed API version, a
+ones.'' It is tested on sixteen upgrade problems: two each for a removed label, a new taint, a removed API version, a
 removed field, a disruption budget that blocks a drain, and a fail-closed webhook, and four that no change to the
 reported object repairs. They are new objects, not the scenarios on which the assistant was built. One session of a
 coding agent wrote them, with the right and wrong answers, without seeing the prompts or the candidate rules.}
@@ -70,18 +70,18 @@ the KB's own hint at a fix. The instructions are the same and forbid knowledge f
 model picks from the changes that code computed, as in the product, and in mode R a fixed order picks without a model. The
 model is Qwen2.5-7B, quantized to 4 bits, on eight CPUs; each question is asked with five seeds.}
 
-\aidraft{\emph{Judging.} We do not judge a change by reading it. Each of the \EthreeChanges different changes was applied to a
+\aidraft{\emph{Judging.} No change is judged by reading it. Each of the \EthreeChanges different changes was applied to a
 fresh cluster, which then got the change that the upgrade makes. It is right only if the case's own check passes,
 nothing became smaller or lost protection, and nothing else was touched. A problem counts as solved when at least three
-of the five answers are right. We compare the share of right answers per problem, with 95\% intervals from resampling problems, and
-show an exact paired test beside them.}
+of the five answers are right. The share of right answers is compared per problem, with 95\% intervals from resampling problems and
+an exact paired test beside them.}
 
 \aidraft{\emph{In the cluster.} Fourteen further runs install \sysname with the 7B model in a cluster, cause one of four upgrade
 problems or ten everyday failures, and let a script approve what the model picks. To test the undo, a stand-in for the model picks a
 change that is known to be wrong, three kinds with five runs each.}
 
-\aidraft{\emph{What changed after registration.} Two kinds of planted change were not on \sysname's list as we had set
-them up, so \EthreePlantedTries tries ended before anything was approved; two dated amendments corrected the set-up before the results
-were analysed. After the results were known, a second reader found that our count of unsafe answers misses a removed seccomp
-profile. We keep the registered count and give the full one beside it. We then added one test, mode T: the question of
+\aidraft{\emph{What changed after registration.} Two kinds of planted change were not on \sysname's list as first set
+up, so \EthreePlantedTries tries ended before anything was approved; two dated amendments corrected the set-up before the results
+were analysed. After the results were known, a check of them found that the count of unsafe answers misses a removed seccomp
+profile. The registered count is kept, with the full one beside it. One test was then added, mode T: the question of
 mode U with one more line, the title of the KB entry, which names the problem and no fix. It decides no hypothesis.}

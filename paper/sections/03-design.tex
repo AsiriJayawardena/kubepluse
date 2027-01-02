@@ -102,7 +102,7 @@ declarative YAML (Fig.~\ref{fig:kb-entry}). It names the version in which the ch
 hint, at least one primary source with a verbatim quote, and one of the 12 typed check kinds of
 Table~\ref{tab:check-kinds}. The KB holds no code, so a reader can check an entry against its
 source, and a new change usually needs a new entry rather than a new program. Each entry is verified
-by hand, and its check is tested on a positive and a negative example. The version we evaluate has \KbEntryCount entries for Kubernetes 1.24 and later,
+by hand, and its check is tested on a positive and a negative example. The version evaluated here has \KbEntryCount entries for Kubernetes 1.24 and later,
 of which \KbManualCount are notes that no check can express. Add-on entries hold a table of
 supported versions, and readiness entries apply to every upgrade.}
 
@@ -252,7 +252,7 @@ a workload, and the part that can change one never asks the model.}}
 \end{figure*}
 
 \aidraft{The components above say what is wrong; the assistant proposes what to do about it, when an operator
-asks. We treat its language model as an untrusted component: code decides what it sees, how it may answer and
+asks. Its language model is treated as an untrusted component: code decides what it sees, how it may answer and
 what happens with the answer.}
 
 \aidraft{\emph{Model server.} Cluster configuration is sensitive, and some clusters have no internet access,

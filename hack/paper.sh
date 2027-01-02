@@ -5,7 +5,9 @@
 #   bash hack/paper.sh submit   # anonymous submission: fails on any placeholder, more than 6 pages,
 #                               # undefined references, overfull boxes > 1 pt, a long abstract,
 #                               # too many keywords, UNVERIFIED references or the git identity
-#   bash hack/paper.sh draft short    # the 6-page version, paper/short/main.tex (also: submit short)
+#   bash hack/paper.sh named    # a draft with the author's details (paper/author.tex), in build-named/:
+#                               # to look at the camera-ready title, never to submit for review
+#   bash hack/paper.sh draft short    # the 6-page version, paper/short/main.tex (also: submit, named)
 #
 # Uses latexmk when it is installed (TeX Live or MiKTeX). Otherwise it runs latexmk in the pinned
 # TeX Live image through Docker (KUBEPULSE_TEXLIVE_IMAGE overrides the image). Output:
@@ -20,21 +22,28 @@ KP_LOG_TAG=paper
 
 MODE="${1:-draft}"
 VERSION="${2:-long}"
-case "$MODE" in draft | submit) ;; *) die "usage: bash hack/paper.sh draft|submit [short]" ;; esac
+case "$MODE" in draft | submit | named) ;; *) die "usage: bash hack/paper.sh draft|submit|named [short]" ;; esac
 
 # Both versions are built from paper/, so they share tables, generated numbers, figures and refs.bib.
 PAPER="$ROOT/paper"
 case "$VERSION" in
   long) MAIN=main.tex OUT=build UP=.. CHECK=paper ;;
   short) MAIN=short/main.tex OUT=short/build UP=../.. CHECK=paper/short ;;
-  *) die "usage: bash hack/paper.sh draft|submit [short]" ;;
+  *) die "usage: bash hack/paper.sh draft|submit|named [short]" ;;
 esac
+# The PDF with the author's name gets its own folder, so it cannot replace the anonymous one.
+if [ "$MODE" = named ]; then OUT="$OUT-named"; fi
 TEXLIVE_IMAGE="${KUBEPULSE_TEXLIVE_IMAGE:-texlive/texlive:latest-medium}"
 
 # The mode file main.tex reads (\InputIfFileExists{build-mode.tex}); generated, not committed.
 case "$MODE" in
   draft) printf '%s\n' '\anonymoustrue' '\submissionfalse' >"$PAPER/build-mode.tex" ;;
   submit) printf '%s\n' '\anonymoustrue' '\submissiontrue' >"$PAPER/build-mode.tex" ;;
+  named)
+    printf '%s\n' '\anonymousfalse' '\submissionfalse' >"$PAPER/build-mode.tex"
+    # Whatever happens to this build, the next one without this script is anonymous again.
+    trap 'printf "%s\n" "\\anonymoustrue" "\\submissionfalse" >"$PAPER/build-mode.tex"' EXIT
+    ;;
 esac
 
 LATEXMK=(latexmk -pdf -interaction=nonstopmode -halt-on-error -file-line-error -outdir="$OUT" "$MAIN")
@@ -79,6 +88,10 @@ if [ "$status" -ne 0 ]; then
   exit 1
 fi
 
+if [ "$MODE" = named ]; then
+  log "PDF with the author's name: paper/$OUT/main.pdf (not for the double-blind review)"
+  exit 0
+fi
 # Relative paths: Git Bash does not turn /c/... into a Windows path for every python.
 (cd "$ROOT" && kp_py hack/paper_check.py --paper "$CHECK" --mode "$MODE")
 log "PDF: paper/$OUT/main.pdf"

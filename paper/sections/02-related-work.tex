@@ -17,7 +17,7 @@ reports drain blockers, fail-closed webhooks and workloads that still use the \t
 label~\cite{kubepreflight}; eksup does similar work for one provider~\cite{clowdhaus-eksup}. Shoalcheck works out
 which workloads have nowhere to go when a node or a zone is lost~\cite{shoalcheck}. Vendors scan clusters against their own
 lists: Amazon~\cite{aws-eksinsights}, Red Hat~\cite{dosek2023upgraderisks}, CoreWeave~\cite{coreweave-cks} and
-Chkk~\cite{chkk-platform}. Our search found no published evaluation of these tools.}
+Chkk~\cite{chkk-platform}. The search found no published evaluation of these tools.}
 
 \aidraft{\emph{Configuration as a cause.} Research has studied dependencies between configuration
 parameters~\cite{chen2020cdep}, tested configuration changes against a system's own code~\cite{sun2020ctest}, and perturbed the
@@ -42,9 +42,9 @@ upgrade analysis and repairs after approval~\cite{mirops}. AIOpsLab~\cite{chen20
 benchmarks for such agents.}
 
 \aidraft{\emph{What is different here.} The parts of \sysname thus have relatives, and so has their combination
-(Table~\ref{tab:related}). To our knowledge, none of the tools and papers that we reviewed (searched on 2 January 2027) describes working out
+(Table~\ref{tab:related}). None of the tools and papers reviewed (searched on 2 January 2027) was found to work out
 which nodes an object still reaches after an upgrade removes a label or adds a taint, including selectors in custom
-resources such as Calico's. Nor did we find a study that measures how well a model repairs \emph{upgrade} problems, or that
+resources such as Calico's. Nor was a study found that measures how well a model repairs \emph{upgrade} problems, or that
 separates naming a problem from giving evidence about it.}
 
 \begin{table}[!t]

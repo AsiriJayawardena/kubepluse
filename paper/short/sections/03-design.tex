@@ -55,7 +55,7 @@ sources:\\
 check kinds. These cover removed labels and new taints, removed API versions, fields and flags, changed defaults and
 values, and the requirements of nodes and add-ons; two readiness kinds apply to every upgrade, and one only documents. The
 KB holds no code, so a new change usually needs a new entry, not a new program. Each entry is verified by hand against its
-source, and its check is tested on a positive and a negative example. We evaluate a version with
+source, and its check is tested on a positive and a negative example. The version evaluated here has
 \KbEntryCount entries for Kubernetes 1.24 and later.}
 
 \subsection{Pre-Change Analyzer}
@@ -109,7 +109,7 @@ workload, and what can change one never asks the model.}}
 \label{fig:approved-fix}
 \end{figure*}
 
-\aidraft{The assistant proposes a repair when an operator asks. We do not trust its language model: code
+\aidraft{The assistant proposes a repair when an operator asks. Its language model is not trusted: code
 decides what it sees, how it may answer and what happens with the answer (Fig.~\ref{fig:approved-fix}). The chart can deploy a llama.cpp server on ordinary CPUs with an openly licensed Qwen2.5 model
 of 1.5 or 7 billion parameters, quantized to 4 bits. The server holds no cluster credentials, and no prompt leaves the
 cluster. A larger model can take its place through the same interface, and so can a hosted one, which then receives the

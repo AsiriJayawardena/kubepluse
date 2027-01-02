@@ -2,7 +2,7 @@
 % No citations, no undefined acronyms. Numbers come from generated/ (paper/tools/).
 \begin{abstract}
 \aidraft{Kubernetes upgrades can break clusters in ways that API-deprecation scanners do not model: a node label
-disappears or a taint appears, and workloads that relied on the old state fail. We present \sysname, a plugin that
+disappears or a taint appears, and workloads that relied on the old state fail. This paper presents \sysname, a plugin that
 computes such breakage before an upgrade, watches the rollout and helps to repair what fails, without sending cluster
 data to an outside service. Before the upgrade, a knowledge base of typed, source-quoted entries is evaluated against a
 graph of the cluster. For a repair, a small language model on ordinary CPUs gets evidence about the problem and picks
@@ -11,7 +11,7 @@ evaluations, the analysis found every planted risk, but \IncidentDetected of \In
 raised \EoneRealFalsePositives false positives on real upgrades. At run time, every injected fault was noticed, but only
 after the damage had begun. For repairs, the results suggest that evidence helps: with it, the model solved
 \EthreeSolvedG of twelve upgrade problems, and \EthreeSolvedU without it. A test added later credits most of this gain
-to naming the problem. About half of the model's own changes that passed our checks did not work, which supports a
+to naming the problem. About half of the model's own changes that passed all checks did not work, which supports a
 design that applies only computed and approved changes.}
 \end{abstract}
 
