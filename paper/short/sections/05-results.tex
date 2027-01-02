@@ -1,0 +1,116 @@
+% V. RESULTS, 6-page version (about 1.3 pages). Every number is a macro or a table of paper/tools/; none is typed by hand.
+% Must stay: no outage found, the false positives on real upgrades, "suggest" with the p value, both counts of unsafe
+% answers, the changes that passed the checks and did not work, and what was added after the results were known.
+\section{Results}
+\label{sec:results}
+
+\subsection{RQ1: Pre-Change Analysis}
+\label{sec:results-rq1}
+
+\begin{table}[!t]
+\caption{\aidraft{RQ1: risks found\,/\,false positives, and a later comparison}}
+\label{tab:rq1}
+\centering
+\setlength{\tabcolsep}{3pt}
+\input{tables/e1-short.tex}
+\par\smallskip
+\parbox{\columnwidth}{\raggedright\aidraft{k-u-c: kube-upgrade-check. Preflight: KubePreflight. The lower part uses our own
+problems, and sixteen of its inputs were written so that \sysname reports the risk.}}
+\end{table}
+
+\aidraft{\emph{Injected faults.} \sysname found every planted risk (Table~\ref{tab:rq1}) and raised
+\EoneInjectedFalsePositives false positives, also on the \EoneNegativeConditions conditions without the risk. On removed
+API versions it matches Pluto and kubent; the other risks lie outside the scanners' scope. Samples are small: the
+95\% interval for recall is \EoneApiRecallCi for removed API versions and \EoneSingleRecallCi for a single risk.}
+
+\aidraft{\emph{Real upgrades.} Both planted risks were found, and both nodes failed as predicted, one of them only after we had skipped
+the kubeadm check that stops such an upgrade. But there were \EoneRealFalsePositives false positives:
+\EoneRealFlagFalsePositives from one entry, about a flag that kubeadm itself deletes during the upgrade, and
+\EoneRealReadinessFalsePositives from the disruption-budget rule.}
+
+\aidraft{\emph{Held-out outages.} \sysname detected \IncidentDetected of the \IncidentCount, and neither did the scanners. For
+\IncidentKbGaps, the KB lacks the entry but has the check kind; the other \IncidentModelGaps need a new kind, for example one that
+simulates the scheduler. The \IncidentInRange outages within the KB's version range were missed too, so age is not the only reason.}
+
+\aidraft{\emph{Two newer checkers, added later.} After the evaluation we found two open tools that look at more than API versions, and
+scanned fresh clusters with all three: five scenarios and the sixteen problems of RQ3. On removed API versions and
+disruption budgets they are equal. In all, kube-upgrade-check named \EaddUpgradeCheck of \EaddPlanted planted risks,
+KubePreflight \EaddPreflight and \sysname \EaddOurs. The others miss above all what depends on a label, a taint or an annotation.
+KubePreflight does not accept 1.24 as a target; run for 1.25, it named \EaddOldFound of the \EaddOld objects that the
+1.24 upgrade breaks, but not the route reflectors, which live in a custom resource. Because the problems are ours, this
+does not show that \sysname finds more in general. In the other direction, kube-upgrade-check knows
+\EaddGatesMissing feature gates and \EaddApiMissing removed API versions that our KB lacks.}
+
+\aidraft{\emph{Cost.} Analysis took at most \EoneCostRealMax~s on real snapshots and \EoneCostBigLow to \EoneCostBigHigh~s on 50,000
+synthetic objects, and two runs agreed on all \EoneDeterminismInputs inputs.}
+
+\subsection{RQ2: Runtime Detection}
+\label{sec:results-rq2}
+
+\begin{table}[!t]
+\caption{\aidraft{RQ2: fault runs detected, and median seconds to detection}}
+\label{tab:rq2}
+\centering
+\setlength{\tabcolsep}{2.5pt}
+\input{tables/e2-rq2.tex}
+\par\smallskip
+\parbox{\columnwidth}{\raggedright\aidraft{Limits: fixed limits, the baseline. H.-W.: Holt-Winters. Late by: median seconds from the
+damage, as the scenario's own probe saw it, to the fixed limits. --: needs an upgrade. Isolation Forest detected none.}}
+\end{table}
+
+\aidraft{Fixed limits detected the four infrastructure faults in \EtwoRulesDetected of \EtwoRulesRuns runs (Table~\ref{tab:rq2}); in S8,
+where no detector applies, an incident opened in all three. But each detection came \EtwoLateLow to
+\EtwoLateHigh~s \emph{after} the scenario's own probe had seen the damage. Our hypothesis that comparing cohorts is faster does not
+hold: in S4 the cohort detector named the upgraded node and no other, but \EtwoCohortLaterLow to \EtwoCohortLaterHigh~s later than the
+fixed limits. What step and cohort mode add is the link to the upgrade: in all \EtwoRaisedRuns upgrade runs with a fault, the advice rose
+to \emph{pause} and named the right node or step.}
+
+\aidraft{No detector raised a false alarm in \EtwoHealthyHours healthy hours, but only \EtwoRolloutHours of them fell into an upgrade, so
+this says little about the modes that need one. Outside the detectors, \EtwoHealthyIncidents incidents opened in healthy
+time, all about the monitoring stack or the network plugin.}
+
+\subsection{RQ3: Repairs by the Model}
+\label{sec:results-rq3}
+
+\begin{table}[!t]
+\caption{\aidraft{RQ3: twelve problems with a right fix, four without}}
+\label{tab:rq3}
+\centering
+\setlength{\tabcolsep}{3pt}
+\input{tables/e3-rq3.tex}
+\par\smallskip
+\parbox{\columnwidth}{\raggedright\aidraft{Unsafe: mean share over all sixteen problems with its 95\% interval, every lost protection
+counted. Says ``none'': right refusals on the four problems without a fix; ``code'': the list was empty and no model was
+asked. $^{\dagger}$Added after the results were known.}}
+\end{table}
+
+\aidraft{\emph{With the evidence, more repairs work.} With the object alone, \EthreeU of \EthreeFixableAnswers answers was right;
+with the evidence, \EthreeG (Table~\ref{tab:rq3}). The mean difference per problem is \EthreeGminusU, a yes by the registered
+rule. But it rests on five problems, and an exact test does not confirm it ($p=\EthreeGminusUp$), so the results \emph{suggest} a
+benefit and do not show it.}
+
+\aidraft{\emph{Most of the gain comes from naming the problem.} In the added mode T, one line that says what the upgrade changes was enough
+for \EthreeT right answers, a difference of \EthreeTminusU to the object alone. What quotes, related objects and release notes add to that
+line is not shown (\EthreeGminusT). The most useful evidence is thus what the analyzer computes before the upgrade: which
+change breaks the object.}
+
+\aidraft{\emph{More often right is not safer.} By the registered count, \EthreeUnsafeG of \EthreeAnswers answers with evidence were unsafe
+against \EthreeUnsafeU without, a difference that the interval does not confirm (\EthreeUnsafeDiff). With removed seccomp profiles
+there are \EthreeUnsafeFullG, and the evidence made unsafe answers more frequent (\EthreeUnsafeFullDiff). The model tends to remove what the
+upgrade objects to. Our hypothesis, right more often and unsafe less often, thus holds for the first half at best.}
+
+\aidraft{\emph{Checks do not prove a repair.} Of the \EthreePassing changes that passed all of \sysname's checks,
+\EthreePassingWrong did not work in a real cluster. And when no change could help, the model never said so in
+\EthreeNoFixAnswers answers and wrote one anyway. Both support a decision made before: \sysname never applies what the model wrote.}
+
+\aidraft{\emph{Picking works, and a fixed order does it as well.} From the computed changes, \EthreeL answers were right and none was
+unsafe. Over all problems this is not shown to beat writing (\EthreeLminusG), because the list is empty for five of the
+twelve. On the other seven it held exactly one change, so the fixed order solved the same \EthreeSolvedL. What the model
+adds is a reason in words and the option to refuse.}
+
+\aidraft{\emph{In the cluster}, \EthreeLiveWorked of the \EthreeLiveFixable problems with a right fix were repaired, and nothing was
+changed in the \EthreeLiveNoFix without one. The model was asked in \EthreeLiveAsked of the \EthreeLive runs; in the other
+\EthreeLiveByCode code had nothing to offer. Of the refusals, by code or by the model, \EthreeLiveRefusedWrong were wrong. In
+\EthreeMoreLive further runs, \EthreeMoreWorked of \EthreeMoreFixable fixable problems were repaired. The longest answer took
+\EthreeLiveMax~s. All \EthreePlanted planted wrong changes were undone with the old values back exactly. A 1.5B model
+broke the answer form in \EthreeSecondUnusable of \EthreeSecondAnswers answers and got none right.}

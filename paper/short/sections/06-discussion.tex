@@ -1,0 +1,26 @@
+% VI. DISCUSSION, 6-page version (about 0.4 pages): four paragraphs. The long version has eleven.
+\section{Discussion and Threats to Validity}
+\label{sec:discussion}
+
+\aidraft{\emph{A useful helper within limits, not an autonomous one.} Code finds the problem and computes what may be changed; the
+model chooses and explains; a person approves; and code watches and undoes. Each step covers a weakness that we
+measured. Within these limits, a small model on ordinary CPUs helps in about half a minute, and no cluster data leaves the
+cluster. A larger model, in the cluster or hosted, may write better changes; we have not tested this.}
+
+\aidraft{\emph{The KB has to be kept up to date.} Every release of Kubernetes or an add-on needs new entries, each checked by
+hand, and an outdated KB fails silently: its report is just shorter. Our outage study shows the cost. A change that no document
+mentions stays invisible, so an empty report means ``no known risk'', not ``safe''.}
+
+\aidraft{\emph{Detection, causes and fixes.} The detectors need a symptom, so they can limit how far a failing rollout spreads but cannot
+prevent its first failure. Causes come from simple rules: an older change to another object is missed, and a workload that was never
+changed can be blamed on its own creation. Core does not read application logs yet, and the model cannot ask for more evidence than
+code has chosen. The list of fixes knows eight kinds of action, so many failures end with advice only, and an undo restores the
+changed fields, not every effect.}
+
+\aidraft{\emph{Threats to validity.} Tier~1 and the RQ2 runs inject the change that an upgrade causes; for most scenarios, the
+equivalence is argued, not shown. The author wrote the KB and the scenarios and judged the findings outside the ground truth, and one
+coding-agent session wrote the RQ3 problems; freezing limits this bias but does not remove it. The comparison with the newer checkers
+and mode T came after the results were known. Twelve repairable problems and three runs per runtime scenario can show only large
+differences. We tested one 7B model and few network plugins, versions and platforms, and did not measure the agents' overhead. In the live
+runs, the applications were minutes old, and a script, not a person, approved every pick. The outages come from one search in
+English and do not show how often upgrades fail.}

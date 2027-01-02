@@ -1,8 +1,10 @@
 """Check the built paper against the SCSE 2027 rules (scse-paper skill). Standard library only.
 
 Usage: python -I hack/paper_check.py --paper paper --mode draft|submit
+       python -I hack/paper_check.py --paper paper/short --mode draft|submit   (the 6-page version)
 
-Reads paper/build/main.log and the paper sources. In draft mode every problem is a warning; in
+Reads build/main.log and the sources of that version. The 6-page version has no refs.bib of its own:
+it shares refs.bib, the tables and the generated numbers of the folder above, which are checked too. In draft mode every problem is a warning; in
 submit mode any problem fails (exit 1). Checks:
 - pages: at most 6 (the venue's 4-6 page rule); fewer than 4 is a warning in both modes
 - undefined references and citations
@@ -124,17 +126,20 @@ def main() -> int:
             problems.append(f"{k} keywords, more than {MAX_KEYWORDS}")
 
     if args.mode == "submit":
-        bib = (paper / "refs.bib").read_text(encoding="utf-8")
+        shared = paper if (paper / "refs.bib").is_file() else paper.parent
+        bib = (shared / "refs.bib").read_text(encoding="utf-8")
         if "UNVERIFIED" in bib:
             problems.append("refs.bib has entries marked UNVERIFIED; verify them first")
         main_tex = (paper / "main.tex").read_text(encoding="utf-8")
         if "pdfauthor={}" not in main_tex.replace(" ", ""):
             problems.append("main.tex must keep pdfauthor={} (empty PDF author metadata)")
         identity = [t.lower() for t in git_identity()]
-        sources = [*paper.rglob("*.tex"), paper / "refs.bib"]
+        sources = {*paper.rglob("*.tex"), shared / "refs.bib"}
+        for folder in ("tables", "generated"):
+            sources.update((shared / folder).glob("*.tex"))
         leaks = sorted(
             {
-                str(p.relative_to(paper))
+                str(p.relative_to(shared))
                 for p in sources
                 if p.is_file() and "build" not in p.parts
                 and any(t in p.read_text(encoding="utf-8", errors="replace").lower() for t in identity)

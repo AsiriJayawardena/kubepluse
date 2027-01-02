@@ -1,0 +1,57 @@
+% IV. EVALUATION SETUP, 6-page version (about 0.55 pages). Shortened from paper/sections/04-method.tex.
+% Must stay: what was fixed before the runs, and what was changed or added later (experiments/PREREG.md).
+\section{Evaluation Setup}
+\label{sec:method}
+
+\aidraft{The hypotheses, matching rules and exclusions of all three evaluations, and the KB, were frozen in version control
+before their first run. Later changes and additions are named.}
+
+\subsection{RQ1: Pre-Change Analysis}
+\label{sec:method-rq1}
+
+\aidraft{We built \ScenCatalogueCount scenarios, each with a ground-truth file written before its scripts, a fault run and a
+control run. \emph{Tier~1} runs on kind, which runs clusters in containers, and injects the state change that an upgrade causes.
+\emph{Tier~2} upgrades real kubeadm clusters on virtual machines; its outcomes were known before the freeze, so we report them apart. The
+baselines are Pluto v5.24.7, kubent 0.7.3 and kubepug v1.7.1, which scan API versions by design. Every tool gets the same
+snapshot, and a report outside the ground truth is a false positive.}
+
+\aidraft{\emph{Held-out outages.} Scenarios written by the KB's author can flatter the KB, so we searched for public reports of
+outages that an upgrade triggered~\cite{hjacobs-failurestories}, with criteria fixed before the search, and rebuilt
+\IncidentCount of them as snapshots. The Reddit outage is excluded, because it shaped the design. The label that a miss would
+get was fixed before any tool ran: \emph{KB gap} if an existing check kind fits the change, else \emph{model gap}.}
+
+\subsection{RQ2: Runtime Detection}
+\label{sec:method-rq2}
+
+\aidraft{We made \EtwoRuns runs, each on a fresh kind cluster: five scenarios (Table~\ref{tab:rq2}) with three fault and three control runs each, after
+four healthy hours under a changing load. S1 and S4 run during a real upgrade between two patch versions, and the
+fault is added where the real one would act. The baseline is a detector with fixed limits; no threshold was fitted. A fault counts as detected when a detector names the right node and a measure that the fault
+affects within 15 minutes, or 10 without an upgrade, and any alarm in healthy time is a false alarm. With three runs per
+cell, we report no significance test.}
+
+\subsection{RQ3: Repairs by the Model}
+\label{sec:method-rq3}
+
+\aidraft{The sixteen problems are new: two each for a removed label, a new taint, a removed API version, a removed field, a disruption
+budget that blocks a drain and a fail-closed webhook, and four that no change to the reported object repairs. One session of a
+coding agent wrote them, without seeing the prompts or the rules that compute the fixes; the author approved them.}
+
+\aidraft{\emph{Ways of asking.} In mode U, the model sees the object, the two versions and, where one is known, the affected field,
+and writes a change. Mode G adds the evidence: the quoted sources of the KB entry, related objects and release notes, but not the KB's
+own hint at a fix. In mode L the model picks from the changes that code computed, as in the product, and in mode R a fixed order
+picks without a model. The instructions forbid outside knowledge. The model is Qwen2.5-7B on eight CPUs; each
+question is asked with five seeds.}
+
+\aidraft{\emph{Judging.} Each of the \EthreeChanges different changes was applied to a fresh cluster, which then got the change that
+the upgrade makes. A change is right only if the case's own check passes, nothing became smaller or lost protection, and
+nothing else was touched; a problem is solved when at least three of five answers are right. We compare shares per
+problem, with 95\% intervals from resampling problems.}
+
+\aidraft{\emph{In the cluster.} Fourteen further runs install \sysname with the model, cause one of four upgrade problems or ten
+everyday failures, and let a script approve what the model picks. To test the undo, a stand-in for the model picks a change
+that is known to be wrong: three kinds, five runs each.}
+
+\aidraft{\emph{Changed or added later.} Two of these kinds were set up wrongly, so \EthreePlantedTries tries ended before anything was
+approved; we corrected this before the results were analysed. A check of the results then found that our count of unsafe
+answers misses a removed seccomp profile, so we give both counts. We also added mode T: mode U with one more line, the title of the
+KB entry, which names the problem and no fix.}

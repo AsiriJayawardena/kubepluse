@@ -197,6 +197,57 @@ def approved_fix() -> Diagram:
     return d
 
 
+def approved_fix_short() -> Diagram:
+    """approved_fix() for the 6-page version: the same nine steps and lanes, with two lines per box."""
+    d = Diagram("approved-fix-short", 516, 134)
+    b, e = d.box, d.edge
+    lanes = [
+        ("operator", 0, "**Operator**\ndecides"),
+        ("model", 28, "**Language model**\nno cluster access"),
+        ("core", 56, "**KubePulse core**\ncannot change apps"),
+        ("fixer", 84, "**Fixer**\nalone can change apps"),
+    ]
+    h, top = 27, 2.5
+    for k, (cid, y, label) in enumerate(lanes):
+        b("lane_" + cid, "node", 0, y, 516, h, "", extra="strokeColor=none;" + (
+            "" if k % 2 == 0 else "fillColor=#FFFFFF;"))
+        b("name_" + cid, "text", 2, y, 76, h, label)
+    y = {cid: v + top for cid, v, _ in lanes}
+    bh = h - 2 * top
+    step = "spacing=0;strokeWidth=0.75;"
+    blue = step + "fillColor=#DCE8F7;"
+    b("list", "kp", 80, y["core"], 92, bh, "**1 List fixes:** up to 6\nexact, tried on a copy", extra=step)
+    b("pack", "kp", 182, y["core"], 68, bh, "**2 Add evidence,**\nnumbered, redacted", extra=step)
+    b("pick", "pod", 200, y["model"], 92, bh, "**3 Pick one, or “none”,**\nwith a reason", extra="spacing=0;")
+    b("check", "kp", 262, y["core"], 84, bh, "**4 Check answer;** if\nnone, use a fixed order", extra=step)
+    b("dry", "kp", 288, y["fixer"], 72, bh, "**5 Test run,**\nnothing is stored", extra=step)
+    b("approve", "extbox", 312, y["operator"], 88, bh, "**6 Approve** one exact\nchange, or decline",
+      extra="spacing=0;")
+    b("write", "kp", 366, y["fixer"], 72, bh, "**7 Save old values,**\nmake the change", extra=step)
+    b("watch", "kp", 388, y["core"], 78, bh, "**8 Watch:** did it work?\nFixed rules, no model", extra=step)
+    b("partly", "extbox", 428, y["operator"], 86, bh, "**Partly works:**\nkeep or undo", extra="spacing=0;")
+    b("kept", "kp", 476, y["core"], 38, bh, "**Works:**\nkept", extra=blue)
+    b("undo", "kp", 446, y["fixer"], 68, bh, "**9 Undo,** also when\ncore stays silent", extra=blue)
+    b("api", "k8s", 80, 121, 434, 12, "**Kubernetes API server** and the workloads")
+
+    e("e_read", "api", "list", s="t", t="b", sp=112, tp=112)
+    e("e_list_pack", "list", "pack", s="r", t="l")
+    e("e_pack_pick", "pack", "pick", s="t", t="b", sp=222, tp=222)
+    e("e_pick_check", "pick", "check", s="b", t="t", sp=277, tp=277)
+    e("e_check_dry", "check", "dry", s="b", t="t", sp=304, tp=304)
+    e("e_dry_approve", "dry", "approve", s="t", t="b", sp=354, tp=354)
+    e("e_approve_write", "approve", "write", s="b", t="t", sp=376, tp=376)
+    e("e_write_watch", "write", "watch", s="t", t="b", sp=408, tp=408)
+    e("e_watch_kept", "watch", "kept", s="r", t="l")
+    e("e_watch_partly", "watch", "partly", s="t", t="b", sp=446, tp=446)
+    e("e_watch_undo", "watch", "undo", s="b", t="t", sp=456, tp=456)
+    e("e_dry_api", "dry", "api", s="b", t="t", sp=324, tp=324)
+    e("e_write_api", "write", "api", s="b", t="t", sp=402, tp=402)
+    e("e_undo_api", "undo", "api", s="b", t="t", sp=480, tp=480)
+    e("e_api_watch", "api", "watch", s="t", t="b", sp=442, tp=442)
+    return d
+
+
 # ====================================================================== scenario runner
 def runner() -> Diagram:
     d = Diagram("scenario-runner", 516, 10)
@@ -256,4 +307,4 @@ def runner() -> Diagram:
 
 
 def build() -> list[Diagram]:
-    return [incidents(), remediation(), approved_fix(), runner()]
+    return [incidents(), remediation(), approved_fix(), approved_fix_short(), runner()]

@@ -5,10 +5,11 @@
 #   bash hack/paper.sh submit   # anonymous submission: fails on any placeholder, more than 6 pages,
 #                               # undefined references, overfull boxes > 1 pt, a long abstract,
 #                               # too many keywords, UNVERIFIED references or the git identity
+#   bash hack/paper.sh draft short    # the 6-page version, paper/short/main.tex (also: submit short)
 #
 # Uses latexmk when it is installed (TeX Live or MiKTeX). Otherwise it runs latexmk in the pinned
 # TeX Live image through Docker (KUBEPULSE_TEXLIVE_IMAGE overrides the image). Output:
-# paper/build/main.pdf. No cluster access.
+# paper/build/main.pdf, or paper/short/build/main.pdf. No cluster access.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,9 +19,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KP_LOG_TAG=paper
 
 MODE="${1:-draft}"
-case "$MODE" in draft | submit) ;; *) die "usage: bash hack/paper.sh draft|submit" ;; esac
+VERSION="${2:-long}"
+case "$MODE" in draft | submit) ;; *) die "usage: bash hack/paper.sh draft|submit [short]" ;; esac
 
+# Both versions are built from paper/, so they share tables, generated numbers, figures and refs.bib.
 PAPER="$ROOT/paper"
+case "$VERSION" in
+  long) MAIN=main.tex OUT=build UP=.. CHECK=paper ;;
+  short) MAIN=short/main.tex OUT=short/build UP=../.. CHECK=paper/short ;;
+  *) die "usage: bash hack/paper.sh draft|submit [short]" ;;
+esac
 TEXLIVE_IMAGE="${KUBEPULSE_TEXLIVE_IMAGE:-texlive/texlive:latest-medium}"
 
 # The mode file main.tex reads (\InputIfFileExists{build-mode.tex}); generated, not committed.
@@ -29,19 +37,20 @@ case "$MODE" in
   submit) printf '%s\n' '\anonymoustrue' '\submissiontrue' >"$PAPER/build-mode.tex" ;;
 esac
 
-LATEXMK=(latexmk -pdf -interaction=nonstopmode -halt-on-error -file-line-error -outdir=build main.tex)
-PDFLATEX=(pdflatex -interaction=nonstopmode -halt-on-error -file-line-error -output-directory=build main.tex)
+LATEXMK=(latexmk -pdf -interaction=nonstopmode -halt-on-error -file-line-error -outdir="$OUT" "$MAIN")
+PDFLATEX=(pdflatex -interaction=nonstopmode -halt-on-error -file-line-error -output-directory="$OUT" "$MAIN")
 # The classic sequence, for MiKTeX without Perl (its latexmk needs Perl): pdflatex, bibtex, then
-# pdflatex twice so citations and cross-references settle. bibtex runs inside build/ and finds
-# refs.bib and IEEEtran.bst one level up through BIBINPUTS and BSTINPUTS.
+# pdflatex twice so citations and cross-references settle. bibtex runs inside the build folder and
+# finds refs.bib and IEEEtran.bst in paper/ through BIBINPUTS and BSTINPUTS.
 classic_build() {
-  mkdir -p build &&
+  mkdir -p "$OUT" &&
     "${PDFLATEX[@]}" &&
-    (cd build && BIBINPUTS="..;" BSTINPUTS="..;" bibtex main) &&
+    (cd "$OUT" && BIBINPUTS="$UP;" BSTINPUTS="$UP;" bibtex main) &&
     "${PDFLATEX[@]}" &&
     "${PDFLATEX[@]}"
 }
-log "building paper/build/main.pdf ($MODE)"
+mkdir -p "$PAPER/$OUT"
+log "building paper/$OUT/main.pdf ($MODE)"
 status=0
 if command -v latexmk >/dev/null 2>&1 && latexmk -v >/dev/null 2>&1; then
   (cd "$PAPER" && "${LATEXMK[@]}") >"$PAPER/build-latexmk.out" 2>&1 || status=$?
@@ -58,9 +67,9 @@ else
 fi
 
 if [ "$status" -ne 0 ]; then
-  log "LaTeX build failed (exit $status). First errors from paper/build/main.log:"
-  if [ -f "$PAPER/build/main.log" ]; then
-    grep -E '^(\./|[^ ]+\.tex:[0-9]+:|!)' "$PAPER/build/main.log" | head -12 >&2 || true
+  log "LaTeX build failed (exit $status). First errors from paper/$OUT/main.log:"
+  if [ -f "$PAPER/$OUT/main.log" ]; then
+    grep -E '^(\./|[^ ]+\.tex:[0-9]+:|!)' "$PAPER/$OUT/main.log" | head -12 >&2 || true
   else
     tail -20 "$PAPER/build-latexmk.out" >&2 || true
   fi
@@ -70,5 +79,6 @@ if [ "$status" -ne 0 ]; then
   exit 1
 fi
 
-kp_py "$ROOT/hack/paper_check.py" --paper "$PAPER" --mode "$MODE"
-log "PDF: paper/build/main.pdf"
+# Relative paths: Git Bash does not turn /c/... into a Windows path for every python.
+(cd "$ROOT" && kp_py hack/paper_check.py --paper "$CHECK" --mode "$MODE")
+log "PDF: paper/$OUT/main.pdf"

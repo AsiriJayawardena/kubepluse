@@ -147,6 +147,111 @@ def architecture() -> Diagram:
     return d
 
 
+# ====================================================================== architecture, 6-page version
+def architecture_short() -> Diagram:
+    """The architecture for the 6-page version: the same parts and arrows as architecture(), a quarter
+    lower. The agent pod has no frame of its own, and each question has two boxes instead of three."""
+    d = Diagram("architecture-short", 516, 236)
+    b, e = d.box, d.edge
+    b("cluster", "boundary", 0, 0, 516, 210, "**Kubernetes cluster**")
+
+    # ---- collect
+    b("node1", "node", 6, 11, 298, 39, "**Every node**", parent="cluster")
+    b("collector", "pod", 11, 22, 103, 22, "**Metrics collector**\nOpenTelemetry, disk queue", parent="node1",
+      extra="spacing=0;")
+    b("agent", "kp", 127, 22, 94, 22, "**Agent** (host network)\nheartbeat, node facts", parent="node1",
+      extra="spacing=0;")
+    b("canary", "kp", 234, 22, 64, 22, "**Canary**\n(pod network)", parent="node1", extra="spacing=0;")
+    b("node2", "node", 412, 11, 98, 39, "**Other nodes**", parent="cluster")
+    b("canary2", "kp", 430, 22, 64, 22, "**Canary**\n(pod network)", parent="node2", extra="spacing=0;")
+    b("ksm", "pod", 6, 64, 66, 22, "**Object metrics**\nkube-state-metrics", parent="cluster",
+      extra="spacing=0;")
+    b("store", "store", 82, 61, 114, 28, "**Metrics store**\nVictoriaMetrics or Prometheus",
+      parent="cluster", extra="spacing=0;")
+    b("api", "k8s", 204, 64, 184, 22, "**Kubernetes API server**\nobjects, events, node reports, fixes",
+      parent="cluster", extra="spacing=0;")
+    b("fixer", "kp", 412, 64, 98, 22, "**Fixer** (off by default)\nmakes or undoes one fix",
+      parent="cluster", extra="spacing=0;")
+
+    # ---- analyse
+    b("core", "kpgroup", 6, 100, 428, 107, "**KubePulse core** (one active replica; cannot change "
+      "workloads)", parent="cluster")
+    b("live", "kp", 11, 110, 418, 12,
+      "**Live view:** objects (never Secrets); change journal (what, when, which tool); metrics in "
+      "60 s windows", parent="core", extra="spacing=0;")
+    columns = [
+        ("before", 11, "**Before:** what will break?", [
+            ("graph", "**Graph and KB**\nchanges tried on a copy"),
+            ("findings", "**Findings**\nobjects that would break")]),
+        ("during", 115, "**During:** is it failing?", [
+            ("detectors", "**Detectors**\nbaseline, step, cohort"),
+            ("rec", "**Recommendation**\ncontinue, investigate, pause")]),
+        ("after", 219, "**After:** what happened?", [
+            ("signals", "**Signals and fixed rules**\ntype, cause, likely trigger"),
+            ("incident", "**Incident**\none for each failure")]),
+        ("fix", 333, "**Fix:** what could help?", [
+            ("options", "**Possible fixes, evidence**\ncomputed by code"),
+            ("answer", "**Suggested fix**\nanswer checked by code")]),
+    ]
+    cw, top, bh, gap = 96, 128, 21, 7
+    for gid, x, title, boxes in columns:
+        b(gid, "kpgroup", x, top, cw, 62, title, parent="core", extra="fillColor=#FFFFFF;spacingLeft=1;")
+        for k, (cid, label) in enumerate(boxes):
+            fill = "fillColor=#DCE8F7;" if k == 1 else ""
+            b(cid, "kp", x + 1.5, top + 11 + k * (bh + gap), cw - 3, bh, label, parent=gid,
+              extra="spacing=0;strokeWidth=0.75;" + fill)
+    b("results", "kp", 11, 194, 418, 10,
+      "**Results store and API:** findings, recommendations, incidents, fixes. "
+      "Nothing changes without approval", parent="core", extra="spacing=0;")
+    b("llm", "pod", 446, 128, 64, 62, "**Language model**\npicks a fix, or says\nthat none fits\n"
+      "(llama.cpp on\nCPUs; or hosted)", parent="cluster", extra="spacing=0;")
+
+    # ---- decide
+    b("ui", "extbox", 219, 216, 96, 20, "**Operator** (dashboard)\napproves or declines", extra="spacing=0;")
+    b("git", "extbox", 333, 216, 96, 20, "**Git host**\nor a pull request", extra="spacing=0;")
+    for cid, kind, x, y, text, extra in (
+        ("k1", "kp", 1, 216, "KubePulse", ""),
+        ("k2", "kp", 58, 216, "its results", "strokeWidth=0.75;fillColor=#DCE8F7;"),
+        ("k3", "k8s", 114, 216, "Kubernetes", ""),
+        ("k4", "pod", 1, 227, "reused tool", ""),
+        ("k5", "extbox", 58, 227, "external", ""),
+    ):
+        b(cid, kind, x, y, 12, 8, "", extra=extra)
+        b(cid + "t", "text", x + 15, y - 1, _w(text) + 2, 10, text)
+    b("k6t", "text", 114, 226, 90, 10, "Arrows: data flow")
+
+    # ---- edges
+    e("e_canary_agent", "canary", "agent", s="l", t="r", sp=33, tp=33)
+    e("e_agent_coll", "agent", "collector", s="l", t="r", sp=33, tp=33)
+    e("e_probe_pod", "canary", "canary2", "test calls over the pod network", s="r", t="l", sp=30, tp=30,
+      arrow="both", lpos=-0.09)
+    e("e_probe_host", "agent", "canary2", "test calls over node routes", s="b", t="b", sp=213, tp=462,
+      pts=((213, 47), (462, 47)), lpos=0.14)
+    lab = "metrics (data channel)"
+    e("e_metrics", "collector", "store", lab, s="b", t="t", sp=96, tp=96, lpos=0.4, loff=right_of(lab))
+    lab = "heartbeat, facts, probe results (control channel)"
+    e("e_control", "agent", "api", lab, s="b", t="t", sp=208, tp=208, lpos=0.3, loff=right_of(lab))
+    e("e_ksm", "ksm", "store", s="r", t="l", sp=75, tp=75)
+    e("e_fixer", "fixer", "api", s="l", t="r", sp=75, tp=75, arrow="both")
+    lab = "queries"
+    e("e_query", "store", "core", lab, s="b", t="t", sp=137, tp=137, loff=right_of(lab))
+    lab = "live updates; status and planned fixes written back"
+    e("e_watch", "api", "core", lab, s="b", t="t", sp=230, tp=230, arrow="both", loff=right_of(lab))
+    for gid, x, one, two in (("before", 59, "graph", "findings"), ("during", 163, "detectors", "rec"),
+                             ("after", 267, "signals", "incident"), ("fix", 381, "", "")):
+        e(f"e_live_{gid}", "live", gid, s="b", t="t", sp=x, tp=x)
+        if one:
+            e(f"e_{one}_{two}", one, two, s="b", t="t", sp=x, tp=x)
+        e(f"e_{gid}_results", gid, "results", s="b", t="t", sp=x, tp=x)
+    e("e_det_sig", "detectors", "signals", s="r", t="l", sp=149, tp=149)
+    e("e_results_options", "results", "options", s="t", t="l", sp=324, tp=149, pts=((324, 149),))
+    e("e_options_llm", "options", "llm", s="r", t="l", sp=149, tp=149)
+    e("e_llm_answer", "llm", "answer", s="l", t="r", sp=177, tp=177)
+    e("e_results_ui", "results", "ui", s="b", t="t", sp=267, tp=267, arrow="both")
+    e("e_results_git", "results", "git", s="b", t="t", sp=381, tp=381)
+    return d
+
+
 # ====================================================================== pre-change analyzer
 def prechange() -> Diagram:
     d = Diagram("prechange-analyzer", 516, 10)
@@ -280,4 +385,4 @@ def runtime() -> Diagram:
 
 
 def build() -> list[Diagram]:
-    return [architecture(), prechange(), runtime()]
+    return [architecture(), architecture_short(), prechange(), runtime()]

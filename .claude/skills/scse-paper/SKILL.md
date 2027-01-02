@@ -27,13 +27,14 @@ Re-check this table on the site when the author asks, and record the access date
 - Use `\documentclass[conference,a4paper]{IEEEtran}`, unless SCSE supplies its own template, in which case use that.
 - References: `IEEEtran.bst`, from `paper/refs.bib` (`related-work-check` skill).
 - **Layout:**
-  - `paper/main.tex`
+  - `paper/main.tex`: the long version (thesis)
+  - `paper/short/main.tex` and `paper/short/sections/*.tex`: the 6-page version that is submitted (author, 2027-01-02). It shares the tables, numbers, figures and `refs.bib`; the cuts are its own
   - `paper/sections/*.tex`
   - `paper/figures/architecture.pdf`: written by `python paper/diagrams/tools/build.py --pdf` (Chrome or Edge, no draw.io needed)
   - `paper/tables/` and `paper/generated/`: written only by two generators, each with a provenance file (except `tables/abbreviations.tex`, the hand-written table of abbreviations and terms):
     - `python -I paper/tools/e1_numbers.py`: RQ1 table, held-out incidents, check kinds and their numbers (from `results/summary/e1` and the KB at tag `kb-v1`)
     - `python paper/tools/scenario_table.py`: development runs (from `results/scenarios` and `results/tier2`)
-- `make paper` builds with latexmk. It fails on undefined references, overfull boxes above 1 pt, missing figures, or more than 6 pages.
+- `make paper` (long) and `make paper-short` (6 pages) build with latexmk. It fails on undefined references, overfull boxes above 1 pt, missing figures, or more than 6 pages.
 - **Anonymous mode** sets the author block and acknowledgments to placeholders. `\hypersetup{pdfauthor={}, pdftitle={...}}` keeps metadata clean.
 
 ## Double-blind rules (AGENTS.md rule 12)

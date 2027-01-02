@@ -1,0 +1,115 @@
+% KubePulse, the 6-page version for SCSE 2027 (IEEE conference template, A4, double-blind).
+%
+% The long version is paper/main.tex. This one has its own text in short/sections/ and shares the
+% tables, the generated numbers, the figures and refs.bib, so the numbers of both cannot differ.
+% The preamble is a copy of paper/main.tex: change both. Build from the folder paper/, with
+%   make paper-short          (draft, paper/short/build/main.pdf)
+%   make paper-short-submit   (fails on placeholders, AI-drafted text and more than 6 pages)
+% All text in \aidraft{} (blue) is drafted by an AI assistant; the author rewrites it.
+\documentclass[conference,a4paper]{IEEEtran}
+
+% ---------------------------------------------------------------- modes
+% anonymous: author block and acknowledgments become placeholders (double-blind, rule 12).
+% submission: every \authorwrites placeholder becomes an error, so nothing unfinished is submitted.
+% hack/paper.sh sets both for `make paper-submit`; the defaults below are for drafting.
+\newif\ifanonymous
+\anonymoustrue
+\newif\ifsubmission
+\submissionfalse
+\InputIfFileExists{build-mode.tex}{}{}
+
+% ---------------------------------------------------------------- packages
+% The IEEE template's packages, plus booktabs (tables), xspace (\sysname), etoolbox (8 pt tables)
+% and hyperref with empty metadata.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage[noend]{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{xspace}
+\usepackage{etoolbox}
+\usepackage[hidelinks]{hyperref}
+% Clean PDF metadata: no author, no subject, no keywords that could identify anyone.
+\hypersetup{pdfauthor={}, pdftitle={Anonymous submission}, pdfsubject={}, pdfkeywords={},
+  pdfcreator={LaTeX}, pdfproducer={}}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+% Table text at 8 pt (IEEEtran captions are already 8 pt: TABLE I and Fig. 1 numbering is the
+% class default). Figure text must be exported at 8 pt in the figure files themselves.
+\AtBeginEnvironment{table}{\footnotesize}
+\AtBeginEnvironment{table*}{\footnotesize}
+
+% ---------------------------------------------------------------- macros
+% The system's name in one place. Decide before submission whether the name could identify the
+% authors (for example through a public repository); if so, switch it to a neutral name here.
+\newcommand{\sysname}{KubePulse\xspace}
+
+% Placeholder for text the author writes. Grey in drafts; an error in submission mode.
+\newcommand{\authorwrites}[1]{%
+  \ifsubmission\errmessage{Placeholder left in the paper: #1}%
+  \else{\color{gray}[#1]}\fi}
+
+% Text drafted with AI assistance, not yet revised by the author. Dark blue in drafts; an error in
+% submission mode, so no unrevised paragraph can be submitted. Robust, so it also works in
+% captions. The author rewrites each paragraph and then removes the wrapper.
+\definecolor{aidraftblue}{RGB}{0,45,140}
+% The colour change would allow a column break between a heading and its first paragraph; \nobreak
+% there keeps them together, as they are without the wrapper.
+\makeatletter
+\DeclareRobustCommand{\aidraft}[1]{%
+  \ifsubmission\errmessage{AI-drafted text not yet revised by the author}%
+  \else{\color{aidraftblue}\ifvmode\if@nobreak\nobreak\fi\fi #1}\fi}
+\makeatother
+
+% Numbers generated from results/summary (make summary). Never type results by hand.
+\InputIfFileExists{generated/macros.tex}{}{}
+% Counts and latencies of the development scenario runs (python paper/tools/scenario_table.py;
+% provenance in tables/scenario-runs.provenance.json). Not evaluation results.
+\InputIfFileExists{generated/scenario-macros.tex}{}{}
+% The RQ1 results: E1 and the held-out incident study (python -I paper/tools/e1_numbers.py;
+% provenance in generated/e1-numbers.provenance.json).
+\InputIfFileExists{generated/e1-macros.tex}{}{}
+% The RQ2 and RQ3 results: E2, E3 and the test added to E3 (python -I paper/tools/rq23_numbers.py;
+% provenance in generated/rq23-numbers.provenance.json).
+\InputIfFileExists{generated/rq23-macros.tex}{}{}
+
+\begin{document}
+
+% Title chosen by the author (2026-12-24). "Change-induced" covers upgrades and everyday changes, so
+% the incident scenarios (S7, S8, S14, S15) are reported beside RQ1 and RQ2. The upgrade check (RQ1) and the
+% assistant inside the cluster (RQ3) carry equal weight (author, 2027-01-02). RQ4 is future work.
+\title{\sysname: Predicting, Detecting and Fixing Change-Induced Failures in Kubernetes Clusters}
+
+\ifanonymous
+\author{\IEEEauthorblockN{Anonymous Author(s)}
+\IEEEauthorblockA{\textit{Affiliation withheld for double-blind review}}}
+\else
+% Camera-ready only: restore the author block from the IEEE template (names, departments,
+% organizations, city and country, e-mail or ORCID). Complete author details are kept in CMT.
+\author{\IEEEauthorblockN{\authorwrites{Author names}}
+\IEEEauthorblockA{\authorwrites{Department, organization, city, country, e-mail}}}
+\fi
+
+\maketitle
+\bstctlcite{IEEEexample:BSTcontrol}
+
+\input{short/sections/00-abstract}
+\input{short/sections/01-introduction}
+\input{short/sections/02-related-work}
+\input{short/sections/03-design}
+\input{short/sections/04-method}
+\input{short/sections/05-results}
+\input{short/sections/06-discussion}
+\input{short/sections/07-conclusion}
+% No acknowledgment in the draft (author, 2027-01-01). sections/99-acknowledgments.tex keeps the AI-use
+% statement: IEEE asks for it while AI-generated text, figures or code are in the paper.
+% \input{sections/99-acknowledgments}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

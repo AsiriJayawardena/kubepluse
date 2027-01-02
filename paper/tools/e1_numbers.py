@@ -14,6 +14,7 @@ Outputs:
 - paper/tables/incidents.tex: one row per incident of the held-out study;
 - paper/tables/check-kinds.tex: the 12 check kinds, their entries at kb-v1 and the scenario of each;
 - paper/tables/e1-added.tex: the comparison with two newer checkers, added after the results were known;
+- paper/tables/e1-short.tex: e1-rq1 and e1-added as the two parts of one table, for the 6-page version;
 - paper/generated/e1-macros.tex: the numbers the text quotes;
 - paper/generated/e1-numbers.provenance.json: git SHA, KB tag, and the sha256 of every input.
 
@@ -180,6 +181,23 @@ def added_table(data: list[dict[str, str]]) -> str:
     return "\n".join([*lines, r"\bottomrule", r"\end{tabular}"]) + "\n"
 
 
+def body(table: str) -> list[str]:
+    """The rows of a finished table: what stands between its header row and its bottom rule."""
+    lines = table.splitlines()
+    return lines[lines.index(r"\midrule") + 1 : lines.index(r"\bottomrule")]
+
+
+def short_table(registered: str, added: str) -> str:
+    """Both comparisons in one table. They have other inputs, so each part keeps its own columns."""
+    lines = [HEADER + r"\begin{tabular}{@{}lccccc@{}}", r"\toprule"]
+    lines += [r" & Planted & \sysname & Pluto & kubent & kubepug \\", r"\midrule", *body(registered)]
+    lines += [r"\midrule", r" & Planted & \sysname & k-u-c & Preflight & \\", r"\midrule"]
+    lines.append(r"\multicolumn{6}{@{}l}{\emph{Added later, on other clusters: risks found}} \\")
+    rows_added = [row.replace(r" \\", r" & \\") for row in body(added)]
+    lines += [row.replace("volume type removed", "volume removed") for row in rows_added]
+    return "\n".join([*lines, r"\bottomrule", r"\end{tabular}"]) + "\n"
+
+
 def added_macros(root: Path) -> dict[str, str]:
     data, objects = added_rows(root, "e1-added-summary"), added_rows(root, "e1-added-objects")
     clean, rules = added_rows(root, "e1-added-clean"), added_rows(root, "e1-added-rules")
@@ -275,14 +293,15 @@ def main() -> int:
     kinds = kb_kinds(root)
     values = {**macros(root, kinds), **added_macros(root)}
     text = HEADER + "".join(f"\\newcommand{{\\{k}}}{{{v}\\xspace}}\n" for k, v in values.items())
+    registered = rq1_table(rows(root, "e1-categories"), rows(root, "e1-categories-real-upgrade"))
+    added = added_table(added_rows(root, "e1-added-summary"))
     outputs = {
         "paper/generated/e1-macros.tex": text,
-        "paper/tables/e1-rq1.tex": rq1_table(
-            rows(root, "e1-categories"), rows(root, "e1-categories-real-upgrade")
-        ),
+        "paper/tables/e1-rq1.tex": registered,
         "paper/tables/incidents.tex": incident_table(rows(root, "e1-incidents")),
         "paper/tables/check-kinds.tex": kinds_table(kinds),
-        "paper/tables/e1-added.tex": added_table(added_rows(root, "e1-added-summary")),
+        "paper/tables/e1-added.tex": added,
+        "paper/tables/e1-short.tex": short_table(registered, added),
     }
     for name, content in outputs.items():
         (root / name).write_text(content, encoding="utf-8", newline="\n")

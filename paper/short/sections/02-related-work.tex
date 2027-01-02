@@ -1,0 +1,48 @@
+% II. RELATED WORK, 6-page version (about 0.35 pages). Every claim has a row in docs/research/related-work.md;
+% the search is logged in docs/research/search-log.md (2027-01-02). Repeat the search before submission.
+\section{Related Work}
+\label{sec:related}
+
+\aidraft{\emph{Checks around an upgrade.} One study examined 123 upgrade failures in eight distributed
+systems~\cite{zhang2021upgrade}. For Kubernetes, Pluto, kubent and kubepug find removed API
+versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}. kube-upgrade-check adds component settings and add-on
+versions~\cite{runtimez-kubeupgradecheck}; KubePreflight adds drain blockers, fail-closed webhooks and uses of the old
+\texttt{master} label~\cite{kubepreflight}. Vendors scan clusters against their own
+lists~\cite{aws-eksinsights,chkk-platform}. Our search found no published evaluation of these tools. At run time, Gandalf and
+SCWarn judge software rollouts by their effects~\cite{li2020gandalf,zhao2021scwarn}.}
+
+\aidraft{\emph{Repairs by a language model.} That context helps has been measured before: with the live service graph, security
+patches were right in 78\% of the topology-dependent cases instead of 11\%~\cite{shaikh2026kutie}. Agents did better
+when they could call tools~\cite{castro2026operaid}, and GuardedAct validates a model's actions and rolls them
+back~\cite{cai2026guardedact}. Among open tools, K8sGPT explains
+problems~\cite{k8sgpt}, and Mirops combines a dependency graph, an upgrade analysis and repairs after
+approval~\cite{mirops}.}
+
+\begin{table}[!t]
+\caption{\aidraft{Documented capabilities of related tools and work}}
+\label{tab:related}
+\centering
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lccccl@{}}
+\toprule
+Tool or work & API & Config. & Effect & Rollout & LLM \\
+\midrule
+Pluto, kubent, kubepug & $\checkmark$ & -- & -- & -- & -- \\
+kube-upgrade-check & $\checkmark$ & $\checkmark$ & -- & -- & -- \\
+KubePreflight & $\checkmark$ & $\checkmark$ & -- & -- & -- \\
+Mirops & $\checkmark$ & $\checkmark$ & -- & -- & scores, restarts \\
+Gandalf, SCWarn & -- & -- & -- & $\checkmark$ & -- \\
+K8sGPT & -- & -- & -- & -- & explains \\
+\sysname & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & picks a fix \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{\columnwidth}{\raggedright\aidraft{API: removed API versions. Config.: other settings that break or block an upgrade.
+Effect: works out what a change does to where pods or agents run. Rollout: detection tied to a rollout. --: not documented.}}
+\end{table}
+
+\aidraft{\emph{What is different here.} The parts of \sysname have relatives, and so has their combination
+(Table~\ref{tab:related}). To our knowledge, none of the tools and papers that we reviewed (searched on 2 January 2027)
+describes working out which nodes an object still reaches after an upgrade removes a label or adds a taint, including
+selectors in custom resources. Nor did we find a study that measures how well a model repairs \emph{upgrade} problems, or
+that separates naming a problem from giving evidence about it.}
