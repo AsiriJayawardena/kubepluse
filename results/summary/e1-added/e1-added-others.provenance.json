@@ -1,0 +1,31 @@
+{
+  "config_sha256": "873f6bad82c31c88eea7dde6e6247bab663cd28d49d7722277079bcf51e9a96a",
+  "experiment": "E1, added comparison",
+  "generated_by": "python -m experiments.e1.added.score",
+  "git_sha": "ba4ff1a49a4f7e82bb3900d1be1cb4d7398c28b0",
+  "notes": [
+    "Added after the results of E1 were known (amendment of 2027-01-02). It decides no hypothesis.",
+    "Two scans of one cluster gave different rules: S1 before kube-upgrade-check, S2 before kube-upgrade-check, S2-current before kube-upgrade-check, S3 before kube-upgrade-check, S6 before kube-upgrade-check, S11 before kube-upgrade-check, empty before kube-upgrade-check, c01 before kube-upgrade-check, c02 before kube-upgrade-check, c03 before kube-upgrade-check, c04 before kube-upgrade-check, c05 before kube-upgrade-check, c06 before kube-upgrade-check, c07 before kube-upgrade-check, c08 before kube-upgrade-check, c09 before kube-upgrade-check, c10 before kube-upgrade-check, c11 before kube-upgrade-check, c12 before kube-upgrade-check, c13 before kube-upgrade-check, c14 before kube-upgrade-check, c15 before kube-upgrade-check, c16 before kube-upgrade-check.",
+    "The reason: KubePreflight reads objects through old API versions, and kube-upgrade-check then reports that somebody still asks for them. Only the first scans are scored. They come before KubePreflight, but after our own snapshot, which causes one such finding up to 1.24. So the numbers of kube-upgrade-check for the moment 'control' are too high."
+  ],
+  "prereg_sha256": "a6764b2b9a4d7744200a9974a51d3eed94697c30cff2ed03200354adf34382a6",
+  "run_ids": [
+    "added-2027-01-02"
+  ],
+  "summary_git_sha": "b3807892aacde0499ffc100a3a0b304f1396e2bb",
+  "table": "e1-added-others",
+  "title": "E1, added comparison: all findings per cluster, not judged",
+  "tools": {
+    "kube-upgrade-check": {
+      "sha256": "5d5ad91df3465355f7c5cf4ea8c746e4291c69ea78e19968446313c73c31c2a1",
+      "url": "https://github.com/runtimez-com/kube-upgrade-check/releases/download/v0.2.1/kube-upgrade-check_0.2.1_linux_amd64.tar.gz",
+      "version": "v0.2.1"
+    },
+    "kubepreflight": {
+      "lowest_target": "1.25",
+      "sha256": "e21589a03d2b2e5f1719b4a3d0462996a3bbabdbfd4ff79bfbbfa77371f40f98",
+      "url": "https://github.com/imneeteeshyadav98/kubepreflight/releases/download/v1.3.1/kubepreflight_v1.3.1_linux_amd64.tar.gz",
+      "version": "v1.3.1"
+    }
+  }
+}

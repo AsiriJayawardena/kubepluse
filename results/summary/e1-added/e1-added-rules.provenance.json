@@ -1,0 +1,27 @@
+{
+  "config_sha256": "873f6bad82c31c88eea7dde6e6247bab663cd28d49d7722277079bcf51e9a96a",
+  "experiment": "E1, added comparison",
+  "generated_by": "python -m experiments.e1.added.overlap",
+  "notes": [
+    "Added after the results of E1 were known (amendment of 2027-01-02). It decides no hypothesis.",
+    "Changes that take effect in 1.25 to 1.37. What a rule says and how well it detects is not compared."
+  ],
+  "prereg_sha256": "a6764b2b9a4d7744200a9974a51d3eed94697c30cff2ed03200354adf34382a6",
+  "run_ids": [],
+  "summary_git_sha": "b3807892aacde0499ffc100a3a0b304f1396e2bb",
+  "table": "e1-added-rules",
+  "title": "E1, added comparison: the rule lists, in both directions",
+  "tools": {
+    "kube-upgrade-check": {
+      "sha256": "5d5ad91df3465355f7c5cf4ea8c746e4291c69ea78e19968446313c73c31c2a1",
+      "url": "https://github.com/runtimez-com/kube-upgrade-check/releases/download/v0.2.1/kube-upgrade-check_0.2.1_linux_amd64.tar.gz",
+      "version": "v0.2.1"
+    },
+    "kubepreflight": {
+      "lowest_target": "1.25",
+      "sha256": "e21589a03d2b2e5f1719b4a3d0462996a3bbabdbfd4ff79bfbbfa77371f40f98",
+      "url": "https://github.com/imneeteeshyadav98/kubepreflight/releases/download/v1.3.1/kubepreflight_v1.3.1_linux_amd64.tar.gz",
+      "version": "v1.3.1"
+    }
+  }
+}
