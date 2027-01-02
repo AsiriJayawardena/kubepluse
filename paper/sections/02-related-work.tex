@@ -3,21 +3,26 @@
 %   docs/research/related-work.md and a BibTeX entry in refs.bib before it is cited.
 % - One short paragraph per area.
 % - No review-paper framing: this is a system and evaluation paper.
-% Draft status: AI-drafted from the verified rows of docs/research/related-work.md. No absence or
-% novelty claim is made: none is allowed before a logged novelty search. docs/research/search-log.md
-% so far logs only the search for the held-out incidents.
+% Draft status: AI-drafted from the verified rows of docs/research/related-work.md. The absence sentence at the end
+% rests on the logged search of 2027-01-02 (docs/research/search-log.md); search again before submission.
 \section{Background and Related Work}
 \label{sec:related}
 
-\aidraft{\emph{Pre-change analysis.} Pluto, kubent and kubepug find objects that use
-deprecated or removed API versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}. Among
-vendors, CoreWeave refuses an upgrade while deprecated APIs are in use~\cite{coreweave-cks}, Red Hat
-Insights lists known upgrade risks learned from its fleet~\cite{dosek2023upgraderisks}, and Chkk
-describes a commercial platform that validates safety around lifecycle
-actions~\cite{chkk-platform}, without documenting its method. Research has tested configuration
-changes against a system's own code (ctest~\cite{sun2020ctest}) and perturbed the cluster state that
-Kubernetes controllers observe (Sieve~\cite{sun2022sieve}). \sysname instead checks a cluster's
-objects against the documented changes of a target version, without a test suite.}
+\aidraft{\emph{Checks before an upgrade.} Upgrades are a known source of failures: one study examined 123 of them in eight
+distributed systems and built tools that find incompatibilities between versions of the same software~\cite{zhang2021upgrade}. For Kubernetes, Pluto,
+kubent and kubepug find objects that use deprecated or removed API
+versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}. Newer open tools look further. kube-upgrade-check adds
+component settings, add-on versions and rules that quote the release notes~\cite{runtimez-kubeupgradecheck}; KubePreflight
+reports drain blockers, fail-closed webhooks and workloads that still use the \texttt{master}
+label~\cite{kubepreflight}; eksup does similar work for one provider~\cite{clowdhaus-eksup}. Shoalcheck works out
+which workloads have nowhere to go when a node or a zone is lost~\cite{shoalcheck}. Vendors scan clusters against their own
+lists: Amazon~\cite{aws-eksinsights}, Red Hat~\cite{dosek2023upgraderisks}, CoreWeave~\cite{coreweave-cks} and
+Chkk~\cite{chkk-platform}. Our search found no published evaluation of these tools.}
+
+\aidraft{\emph{Configuration as a cause.} Research has studied dependencies between configuration
+parameters~\cite{chen2020cdep}, tested configuration changes against a system's own code~\cite{sun2020ctest}, and perturbed the
+cluster state that controllers observe~\cite{sun2022sieve}. \sysname follows dependencies between the objects of a cluster instead, and
+asks what a documented change of the target version does to them.}
 
 \aidraft{\emph{Detection during changes.} Gandalf correlates failure signals with ongoing
 rollouts in a large cloud and decides whether each rollout may proceed~\cite{li2020gandalf}.
@@ -26,33 +31,46 @@ Coroot compares each newly deployed application version with the previous
 one~\cite{coroot-deploytracking}. These systems target application or service rollouts; \sysname
 targets node-by-node Kubernetes upgrades, where upgraded and pending nodes form natural cohorts.}
 
-\aidraft{\emph{LLMs for operations.} K8sGPT scans clusters and explains problems in
-plain language~\cite{k8sgpt}. AIOpsLab~\cite{chen2025aiopslab} and ITBench~\cite{jha2025itbench}
-evaluate AI agents on injected faults and real-world scenarios. In \sysname the model picks from
-changes that code has computed, and a change that a person approved is watched and undone when it fails
-(Table~\ref{tab:related}).}
+\aidraft{\emph{Repairs by a language model.} That context makes a model's repairs better has been measured before: with the live
+service graph, security patches were right in 78\% of the topology-dependent cases instead of 11\%~\cite{shaikh2026kutie}. Small models on
+the operator's own hardware have been used for self-healing, with the model acting on the cluster until it
+recovers~\cite{wiesinger2026lowparameter}, and agents did better when they could call tools~\cite{castro2026operaid}. Others limit
+what a model may do: it names a field and a value and code makes the edit~\cite{davineni2026yaml}, or its actions are typed,
+validated and rolled back~\cite{habibi2026arbiter,cai2026guardedact}. Among open tools, K8sGPT explains
+problems~\cite{k8sgpt}, Kubernaut lets a model pick a workflow from a catalog~\cite{kubernaut}, and Mirops combines a dependency graph, an
+upgrade analysis and repairs after approval~\cite{mirops}. AIOpsLab~\cite{chen2025aiopslab} and ITBench~\cite{jha2025itbench} are
+benchmarks for such agents.}
+
+\aidraft{\emph{What is different here.} The parts of \sysname thus have relatives, and so has their combination
+(Table~\ref{tab:related}). To our knowledge, none of the tools and papers that we reviewed (searched on 2 January 2027) describes working out
+which nodes an object still reaches after an upgrade removes a label or adds a taint, including selectors in custom
+resources such as Calico's. Nor did we find a study that measures how well a model repairs \emph{upgrade} problems, or that
+separates naming a problem from giving evidence about it.}
 
 \begin{table}[!t]
 \caption{\aidraft{Documented capabilities of related tools and work}}
 \label{tab:related}
 \centering
 \setlength{\tabcolsep}{2pt}
-\begin{tabular}{@{}lcccll@{}}
+\begin{tabular}{@{}lccccl@{}}
 \toprule
-Tool or work & API & Config. & Change & LLM & Form \\
+Tool or work & API & Config. & Effect & Rollout & LLM \\
 \midrule
-Pluto, kubent, kubepug & $\checkmark$ & -- & -- & -- & CLI \\
-ctest~\cite{sun2020ctest} & -- & $\checkmark^{a}$ & -- & -- & tests \\
-Gandalf~\cite{li2020gandalf} & -- & -- & $\checkmark$ & -- & provider service \\
-SCWarn~\cite{zhao2021scwarn} & -- & -- & $\checkmark$ & -- & n/c \\
-Coroot~\cite{coroot-deploytracking} & -- & -- & $\checkmark^{b}$ & n/c & n/c \\
-K8sGPT~\cite{k8sgpt} & -- & -- & -- & diagnosis & CLI \\
-\sysname & $\checkmark$ & $\checkmark$ & $\checkmark^{c}$ & picks a fix & in-cluster, CLI \\
+Pluto, kubent, kubepug & $\checkmark$ & -- & -- & -- & -- \\
+kube-upgrade-check~\cite{runtimez-kubeupgradecheck} & $\checkmark$ & $\checkmark$ & -- & -- & -- \\
+KubePreflight~\cite{kubepreflight} & $\checkmark$ & $\checkmark$ & -- & -- & -- \\
+Shoalcheck~\cite{shoalcheck} & $\checkmark$ & $\checkmark$ & $\checkmark^{a}$ & -- & -- \\
+Mirops~\cite{mirops} & $\checkmark$ & $\checkmark$ & -- & -- & scores, restarts \\
+Gandalf~\cite{li2020gandalf}, SCWarn~\cite{zhao2021scwarn} & -- & -- & -- & $\checkmark$ & -- \\
+Coroot~\cite{coroot-deploytracking} & -- & -- & -- & $\checkmark^{b}$ & n/c \\
+K8sGPT~\cite{k8sgpt} & -- & -- & -- & -- & explains \\
+Kubernaut~\cite{kubernaut} & -- & -- & -- & -- & picks a workflow \\
+\sysname & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & picks a fix \\
 \bottomrule
 \end{tabular}
 \par\smallskip
-\parbox{\columnwidth}{\raggedright\aidraft{API: removed API versions. Config.: semantic analysis of
-configuration before a change. Change: detection tied to a rollout. $\checkmark$: documented or, for
-\sysname, implemented; --: not documented; n/c: not checked. $^{a}$Software configuration.
-$^{b}$Application releases. $^{c}$Evaluated for RQ2.}}
+\parbox{\columnwidth}{\raggedright\aidraft{API: removed API versions. Config.: other settings that break or block an upgrade. Effect: works
+out what a change does to where pods or agents run. Rollout: detection tied to a rollout. $\checkmark$: documented or, for
+\sysname, implemented; --: not documented; n/c: not checked. $^{a}$For a lost node or zone. $^{b}$Application releases. The
+tools were read, not run.}}
 \end{table}

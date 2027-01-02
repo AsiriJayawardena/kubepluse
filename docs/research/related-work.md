@@ -87,14 +87,46 @@ Opened on 2026-12-26 while planning RQ3. Quotes are verbatim, under 25 words. Th
 
 Among these, none reports results for a small model on ordinary CPUs inside the cluster it repairs. That is an observation about this list, not a novelty claim: "first" or "only" needs the logged search of the `related-work-check` skill.
 
+## Verified (sources opened 2027-01-02)
+
+From the logged search of the same day ([`search-log.md`](search-log.md)). Papers: title and abstract. Tools: README or official documentation, branch `main` or `master` and not a tag; none was run.
+
+### Upgrade checks (RQ1)
+
+| Name | Type | What it does | Evidence | Overlap with KubePulse | Difference |
+|---|---|---|---|---|---|
+| kube-upgrade-check (Runtimez), v0.2.1, first release 2026-09-02 | Open-source kubectl plugin (Apache-2.0) | Removed APIs (97 rules), control-plane and kubelet settings (449), volume plugins, node runtime, add-on versions, and release-note rules (143) | github.com/runtimez-com/kube-upgrade-check, README, "What it checks": "Rules extracted from each Kubernetes changelog with the sentence they rest on" | **High**: quoted release-note rules, drain blockers, webhooks. More rules than our KB | The Kubernetes rule files cover 1.30 to 1.37 and hold no rule for the 1.24 label or taint (files read 2027-01-02). No effect on node selection described |
+| KubePreflight, v1.3, created 2026-07-04 | Open-source CLI (Apache-2.0) | 31 checks: removed APIs, webhooks, disruption budgets, drain blockers, add-ons, skew, EKS insights | github.com/imneeteeshyadav98/kubepreflight, README, "What it checks", NODE-003: "Deprecated `node-role.kubernetes.io/master` scheduling label"; data source "Live and manifest workload pod templates" | **High**: finds the removed label in workloads | Warns that the label is used. Pod templates only, so not Calico's `BGPPeer`; no before and after |
+| eksup | Open-source CLI (Apache-2.0) | Checks an EKS cluster before an upgrade: version skew, replicas, budgets, add-ons, retired features | github.com/clowdhaus/eksup, docs/info/checks.md, K8S004: "Missing PodDisruptionBudget" | Medium | EKS only |
+| Shoalcheck | Commercial with an open scanner; CNCF landscape entry | Answers whether a node can be drained, a zone lost or a version reached | shoalcheck.com: "this model checks a subset of what the scheduler checks: it can say a change will stop, and it cannot promise one will succeed." | **High** in method: it works out which workloads no remaining node accepts | For a lost node or zone, not for labels and taints that an upgrade changes, as far as its pages say |
+| mirops, created 2025-11-10 | Open-source operator (Apache-2.0) | Live dependency graph; optional upgrade analysis (add-ons, removed APIs, drain blockers); optional model; repairs after approval | github.com/miropshq/mirops, README: "AI reasoning that nudges the score, never the verdict, and `RemediationPlan` actions that run only after you approve them." | **High** for the combination | Hosted model keys; actions are restart, delete, scale and cordon (docs.mirops.com/operator/remediation: "Structural fixes … stay in your hands"). No undo and no evaluation described |
+| Amazon EKS cluster insights | Provider feature | Scans every EKS cluster for upgrade problems | docs.aws.amazon.com/eks/latest/userguide/cluster-insights.html: "automatic, recurring checks against an Amazon EKS curated list of insights" | Medium | EKS only |
+| GoNoGo (Fairwinds), alpha | Open-source CLI | Checks add-on upgrades against a specification that the user writes | github.com/FairwindsOps/gonogo, README: "GoNoGo is a utility to help users determine upgrade confidence around Kubernetes cluster addons." | Low to medium | Add-ons only |
+| Zhang et al. (SOSP 2021) | Paper | 123 upgrade failures in 8 distributed systems; a tester and a static checker | doi.org/10.1145/3477132.3483577, abstract: "an in-depth study of 123 real-world upgrade failures" | Motivation | Data formats and code of the system itself, not the configuration around it |
+| Chen et al. (ESEC/FSE 2020), cDep | Paper | Dependencies between configuration parameters in 16 systems | doi.org/10.1145/3368089.3409727, abstract: "We find and manually analyze 521 configuration dependencies." | Related method | Parameters of one software stack, not objects of a cluster |
+| Zhang et al. (IEEE TSE 2026) | Paper | 719 configuration defects in Kubernetes scripts, 15 categories, 8 static tools | doi.org/10.1109/tse.2026.3659785, abstract: "We study 719 defects that we extract from 2,260 Kubernetes configuration scripts" | Background | Defects in general, not upgrades |
+| Barros (preprint, Zenodo, 12 Dec 2026) | Preprint | How public Helm charts follow API removals | doi.org/10.5281/zenodo.25136604, abstract: "6.3% (95% CI 5.9-6.7) still emit an API that Kubernetes 1.35, the oldest maintained release, does not serve" | Motivation for RQ1 | API versions only; not peer-reviewed |
+
+### Repairs by a language model (RQ3)
+
+| Name | Type | What it does | Evidence | Overlap with KubePulse | Difference |
+|---|---|---|---|---|---|
+| KuTIE: Shaikh | Paper, arXiv 2607.25995 v2 (Jul 2026) | Measures whether live cluster context makes security patches right more often | abstract: "topology context raises topology-dependent patch correctness from 11.1% to 78.0%" | **High**: the same question as RQ3, with a larger effect | Security findings, not upgrades |
+| Davineni, KubeAstra | Paper, arXiv 2609.00227 (Aug 2026) | The model names resource, field and value; code makes the edit | abstract: "The agent emits only a structured field-change intent" | **High**: code writes the change | The claim is the faithful edit; whether the change is right "is left to human PR review" |
+| Wiesinger et al. (SEAMS 2026) | Paper | Self-healing in Kubernetes with small models on the operator's own hardware | doi.org/10.1145/3788550.3794882, abstract: "investigates the feasibility of using low-parameter, on-premise LLMs for self-healing" | **High**: small local models | The model acts and refines "based on cluster feedback until remediation execution and recovery are successful"; 15 runtime faults |
+| OperAID: de Castro et al. (NetSoft 2026) | Paper | Judges repairs by running them on a 5G core in Kubernetes | doi.org/10.1109/netsoft70012.2026.11603505, abstract: "tool access increases average performance from 10.9 % to 61.1 %" | Judges by execution. **Speaks for letting a model ask for evidence**, which KubePulse does not do | Runtime faults |
+| VeriOps-Agent: Zheng et al. (ICIPAI 2026) | Paper | An evidence gate decides whether a repair may run | doi.org/10.1109/icipai70034.2026.11605740, abstract: "reduces the wrong fix rate by approximately 50-55%" | Evidence and safety before action | Runs without a person above a threshold |
+| KubeRepair: Liu et al. (AIEA 2026) | Paper | Patches for manifests, checked by policy and dry run | doi.org/10.1109/aiea70743.2026.11632831, abstract: "an 87.1% repair success rate" | Validation chain | Manifests, not a running cluster |
+| Ghorab et al. (AIware 2026) | Paper | Repairs of security misconfigurations with more and more context | doi.org/10.1145/3805760.3814908, abstract: "contextual grounding significantly improves correction accuracy" | Same direction as RQ3 | Security misconfigurations |
+| Kubernaut, created 2025-09-25 | Open-source platform (Apache-2.0) | An agent investigates, picks a workflow from a catalog, runs it and checks the result | github.com/jordigilh/kubernaut, README: "Selects and executes a workflow from a searchable catalog via Tekton Pipelines, Kubernetes Jobs, or Ansible (AWX/AAP), with optional human approval gates" | **High**: picking instead of writing, approval, a check afterwards | The catalog is written by people, not computed per problem; no undo in the README; no upgrade check |
+| kubemend, 0.11.0 | Open-source agent | Diagnoses with read-only tools, proposes a pull request only | pypi.org/project/kubemend: "the model's claim of success is never trusted." | Checks the model's answer itself | Cannot write to the cluster at all |
+
 ## UNVERIFIED (from memory; open before citing)
 
 - **API scanners:** Pluto, kubent and kubepug are verified above at their pinned tags (2026-12-24) for scope only. Their flags were checked from each version's `--help` in `experiments/e1/README.md`.
 - **LLM operations tools:** kubectl-ai. (K8sGPT and HolmesGPT: verified above.)
 - **Commercial AIOps:** Datadog Watchdog, Dynatrace Davis, Komodor, Causely.
 - Netdata on-node machine-learning anomaly detection.
-- Zhang et al., "Understanding and Detecting Software Upgrade Failures in Distributed Systems", SOSP 2021.
-- Chen et al., "Understanding and Discovering Software Configuration Dependencies in Cloud and Datacenter Systems", ESEC/FSE 2020.
 - Acto (SOSP 2023): reliability testing of Kubernetes operators.
 - Automated canary analysis (Kayenta) and FUNNEL (assessing software changes).
 - Log analysis: Drain, DeepLog, LogBERT, LogHub.

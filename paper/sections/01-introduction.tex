@@ -33,11 +33,12 @@ upgraded, routes were lost on every node within minutes~\cite{reddit-piday}, lea
 rollout to pause: prevention needs analysis before the change. Third, monitoring that reports over
 the pod network goes dark exactly when that network fails.}
 
-\aidraft{Existing tools cover parts of this space. The scanners Pluto, kubent and kubepug check
-for deprecated API versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}, so a removed
-node label lies outside their stated scope, and safe-deployment analytics judge software rollouts by
-their runtime effects~\cite{li2020gandalf,zhao2021scwarn}.}
-\authorwrites{Novelty sentence: what no reviewed tool combines, after a logged search}
+\aidraft{Existing tools cover parts of this space. The best-known scanners check for deprecated API
+versions~\cite{fairwinds-pluto,doitintl-kubent,kubepug-kubepug}; newer ones also check settings, drain blockers and
+labels in use~\cite{runtimez-kubeupgradecheck,kubepreflight}; and safe-deployment analytics judge software rollouts by
+their runtime effects~\cite{li2020gandalf,zhao2021scwarn}. What we did not find is a tool that works out what the removal of
+a label or a new taint does to the objects that depend on it, or a measurement of how well a language model repairs
+upgrade problems (Section~\ref{sec:related}).}
 
 \aidraft{We present \sysname, an installable plugin that asks three questions about a change.
 \emph{Before} an upgrade, which objects will the target version break? \emph{During} the rollout,
