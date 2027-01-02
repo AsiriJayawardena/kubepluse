@@ -190,7 +190,11 @@ def body(table: str) -> list[str]:
 def short_table(registered: str, added: str) -> str:
     """Both comparisons in one table. They have other inputs, so each part keeps its own columns."""
     lines = [HEADER + r"\begin{tabular}{@{}lccccc@{}}", r"\toprule"]
-    lines += [r" & Planted & \sysname & Pluto & kubent & kubepug \\", r"\midrule", *body(registered)]
+    names = {"API removed &": "API version removed &", "Readiness &": "Budget or webhook blocks &"}
+    first = body(registered)
+    for old, new in names.items():  # the same names in both parts
+        first = [new + row[len(old) :] if row.startswith(old) else row for row in first]
+    lines += [r" & Planted & \sysname & Pluto & kubent & kubepug \\", r"\midrule", *first]
     lines += [r"\midrule", r" & Planted & \sysname & k-u-c & Preflight & \\", r"\midrule"]
     lines.append(r"\multicolumn{6}{@{}l}{\emph{Added later, on other clusters: risks found}} \\")
     rows_added = [row.replace(r" \\", r" & \\") for row in body(added)]

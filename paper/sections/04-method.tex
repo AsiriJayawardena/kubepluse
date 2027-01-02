@@ -70,7 +70,7 @@ the KB's own hint at a fix. The instructions are the same and forbid knowledge f
 model picks from the changes that code computed, as in the product, and in mode R a fixed order picks without a model. The
 model is Qwen2.5-7B, quantized to 4 bits, on eight CPUs; each question is asked with five seeds.}
 
-\aidraft{\emph{Judging.} No change is judged by reading it. Each of the \EthreeChanges different changes was applied to a
+\aidraft{\emph{Judging.} No change is judged by reading it. Each of the \EthreeChanges different changes to the twelve repairable problems was applied to a
 fresh cluster, which then got the change that the upgrade makes. It is right only if the case's own check passes,
 nothing became smaller or lost protection, and nothing else was touched. A problem counts as solved when at least three
 of the five answers are right. The share of right answers is compared per problem, with 95\% intervals from resampling problems and

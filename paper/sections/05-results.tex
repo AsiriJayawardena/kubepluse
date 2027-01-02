@@ -112,8 +112,9 @@ upgrade. The hypothesis does not hold; this expectation had been registered. Wha
 link to the upgrade: in all \EtwoRaisedRuns upgrade runs with a fault, the recommendation rose to \emph{pause} after
 \EtwoRaisedLow to \EtwoRaisedHigh~s and named the right node or step.}
 
-\aidraft{\emph{The cost in false alarms.} No detector raised one in \EtwoHealthyHours healthy hours, and the
-recommendation stayed at \emph{continue} in every healthy upgrade. The modes that need an upgrade saw only \EtwoRolloutHours healthy hours, so this says little about them. Outside the
+\aidraft{\emph{The cost in false alarms.} No detector raised one, and the
+recommendation stayed at \emph{continue} in every healthy upgrade. But only the fixed limits scored all \EtwoHealthyHours healthy hours; Holt-Winters scored
+\EtwoHoltHours, Isolation Forest \EtwoForestHours, and the modes that need an upgrade at most \EtwoRolloutHours, which says little about them. Outside the
 detectors, \EtwoHealthyIncidents incidents opened in healthy time in \EtwoHealthyIncidentRuns runs, all about parts of the monitoring
 stack or the network plugin and not about the applications.}
 
@@ -160,21 +161,22 @@ test does not confirm it ($p=\EthreeGminusUp$), and five answers to one question
 counts and not the number of answers. The results therefore \emph{suggest} a benefit and do not show one. With the KB's own hint at the fix added,
 \EthreeH answers were right.}
 
-\aidraft{\emph{Most of the gain comes from naming the problem.} In the added test, one line that says what the upgrade changes
-was enough for \EthreeT right answers. Against the object alone the difference is \EthreeTminusU. What quotes, related objects and release
+\aidraft{\emph{Most of the gain seems to come from naming the problem.} In the added test, one line that says what the upgrade changes
+was enough for \EthreeT right answers. Against the object alone the difference is \EthreeTminusU, which
+again rests on five problems ($p=\EthreeTminusUp$). What quotes, related objects and release
 notes add to that line is not shown (\EthreeGminusT): they only turned two problems from sometimes to always solved. The most
-useful evidence is thus the finding itself, which \sysname computes before the upgrade.}
+useful evidence thus seems to be the finding itself, which \sysname computes before the upgrade.}
 
 \aidraft{\emph{More often right is not safer.} By the registered count, \EthreeUnsafeG of \EthreeAnswers answers with evidence
 were unsafe against \EthreeUnsafeU without, a difference that the interval does not confirm (\EthreeUnsafeDiff). That count misses
-answers that delete a seccomp profile. With them there are \EthreeUnsafeFullG, and the evidence made unsafe answers more frequent
-(\EthreeUnsafeFullDiff). So the hypothesis holds for correctness at best, not for safety. The failures have a pattern: the model removes
+answers that delete a seccomp profile. With them there are \EthreeUnsafeFullG, and the interval lies above zero
+(\EthreeUnsafeFullDiff, $p=\EthreeUnsafeFullp$): the evidence seems to make unsafe answers more frequent. So the hypothesis holds for correctness at best, not for safety. The failures have a pattern: the model removes
 what the upgrade objects to instead of replacing it. It deleted the security annotation in both problems with a removed field, let
 a policy webhook fail open, and took the system namespace out of the reach of another.}
 
-\aidraft{\emph{Checks do not prove a repair.} Of the \EthreePassing changes that passed all of \sysname's checks,
-\EthreePassingWrong did not work in a real cluster. And when no change could help, the model wrote one anyway: it never said so
-in \EthreeNoFixAnswers answers, although the instructions ask for it. Both results support a decision made before the tests: \sysname never applies
+\aidraft{\emph{Checks do not prove a repair.} Of the \EthreePassing answers whose change passed all of \sysname's checks,
+\EthreePassingWrong did not repair the problem: \EthreePassingFailed failed in the test cluster, and \EthreePassingNoFix belong to problems that no change repairs.
+In the \EthreeNoFixAnswers answers to those problems, the model never said so, although the instructions ask for it. Both results support a decision made before the tests: \sysname never applies
 a change that the model wrote.}
 
 \aidraft{\emph{Picking works, and fixed rules do it as well.} When code computes the changes, \EthreeL answers were right and none was
@@ -184,8 +186,8 @@ solved the same \EthreeSolvedL by construction. What the model adds is a reason 
 
 \aidraft{\emph{In the cluster}, \EthreeLiveWorked of the \EthreeLiveFixable problems with a right fix were repaired, and nothing was changed in the
 \EthreeLiveNoFix without one. The model was asked in \EthreeLiveAsked of the \EthreeLive runs, in \EthreeLiveOneEntry of them about a single change; in the other
-\EthreeLiveByCode code had nothing to offer. Of the refusals, by code or by the model, \EthreeLiveRefusedWrong were wrong. In
-\EthreeMoreLive further runs, \EthreeMoreWorked of \EthreeMoreFixable problems with a right fix were repaired, and again no wrong change was applied. The longest answer took \EthreeLiveMax~s, and the model server needed
+\EthreeLiveByCode code had nothing to offer. Of the refusals, by code or by the model, \EthreeLiveRefusedWrong were wrong. Four more runs of each
+problem repaired it in \EthreeMoreWorked of the \EthreeMoreFixable runs with a right fix, and again no wrong change was applied. The longest answer took \EthreeLiveMax~s, and the model server needed
 \EthreeLiveMemory~GiB. All \EthreePlanted planted wrong changes were undone with the old values back exactly, between \EthreeUndoLow and
 \EthreeUndoHigh~s after the change, and no right change was undone.}
 

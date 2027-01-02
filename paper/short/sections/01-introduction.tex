@@ -4,11 +4,11 @@
 \label{sec:intro}
 
 \aidraft{Each minor release of Kubernetes can change behaviour that running workloads silently depend on. In March 2023,
-Reddit upgraded a production cluster from version 1.23 to 1.24. Its route reflectors, the nodes that pass network routes
-on to all others, were chosen by the node label \texttt{node-role.kubernetes.io/master}, which the upgrade
-removed~\cite{kubernetes-kep2067}. Pod networking failed for 314 minutes, and the team had to restore from
-backup~\cite{reddit-piday}. The risk lay in the configuration, not in an API version or a metric, and the routes were
-lost within minutes of the first upgraded node. So the analysis has to come before the change.}
+Reddit upgraded a production cluster from version 1.23 to 1.24. Its route reflectors, the nodes (machines) that pass network
+routes on to all others, were chosen by the node label \texttt{node-role.kubernetes.io/master}, which the upgrade
+removed~\cite{kubernetes-kep2067}. The network between pods, the units in which applications run,
+failed for 314 minutes, and the team had to restore from backup~\cite{reddit-piday}. The risk lay in the configuration, not in an API version or a metric, and the routes were
+lost within minutes of the first upgraded node~\cite{reddit-piday}. So the analysis has to come before the change.}
 
 \aidraft{\sysname is an installable plugin that asks what an upgrade will break, whether a rollout is failing, and what
 would repair a failure. The research questions follow:
@@ -22,12 +22,11 @@ what false-positive cost?
 
 \aidraft{Two goals shape the design. \emph{Cluster data stays in the cluster}: configuration reveals how a system is
 protected, so the knowledge base, the evidence and the large language model (LLM) all run inside it. \emph{The plugin
-stays cheap}: the model is small and needs no graphics card. Because a small model knows little and makes mistakes, it
-gets evidence, and code computes what it may choose from. The paper contributes:
+stays cheap}: the model is small and needs no graphics card. The paper contributes:
 \begin{itemize}[\IEEEsetlabelwidth{C4}]
 \item[C1] a pre-change analysis that evaluates typed entries of a knowledge base (KB) against a graph of the cluster;
 \item[C2] an assistant inside the cluster: code computes the possible fixes, a small model picks one, a person approves
 it, and it is undone when it fails;
-\item[C3] pre-registered evaluations of both and of the runtime detection, with \IncidentCount held-out public outages
-and a judge that tries every proposed fix on a real cluster.
+\item[C3] pre-registered evaluations, with \IncidentCount held-out public outages and a judge that tries the proposed
+fixes on fresh clusters.
 \end{itemize}}

@@ -14,9 +14,9 @@ readiness risks that three API scanners do not cover, without false positives; b
 \EoneRealFalsePositives false positives on real upgrades and detected \IncidentDetected of \IncidentCount
 held-out public outages, mostly for lack of an entry. At run time, fixed limits noticed every injected
 infrastructure fault without a false alarm, but only after the damage had begun. For repairs, the results suggest
-that evidence helps: with it, the model solved \EthreeSolvedG of twelve upgrade problems, and \EthreeSolvedU without it. In a
-test added later, one line that names the problem accounted for most of this gain. Of the written changes that
-passed all checks, about half did not work. This supports the design of \sysname, which applies only changes that code has
+that evidence helps: with it, the model solved \EthreeSolvedG of twelve upgrade problems, and \EthreeSolvedU without it. A
+test added later suggests that most of this gain comes from naming the problem. Of the written changes that
+passed all checks, about half did not repair the problem. This supports the design of \sysname, which applies only changes that code has
 computed, after a person's approval, and undoes them when they fail; all \EthreePlanted planted wrong changes were undone exactly.}
 \end{abstract}
 

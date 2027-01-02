@@ -135,8 +135,8 @@ def e3_table(e3: dict[str, Any], added: list[dict[str, str]], cases: list[dict[s
 
     lines = [HEADER + r"\begin{tabular}{@{}lcccc@{}}", r"\toprule"]
     lines += [
-        r" & Solved & Right & Unsafe, all & Says \\",
-        r" & of 12 & answers & counted & ``none'' \\",
+        r" & Solved & Right & Unsafe & Says \\",
+        r" & of 12 & answers & (full count) & ``none'' \\",
         r"\midrule",
         r"\multicolumn{5}{@{}l}{\emph{The model writes the change}} \\",
         row("Object only (U)", mode["U"], 5) + r" \\",
@@ -177,7 +177,8 @@ def macros(root: Path) -> dict[str, str]:
     compared, beside, live = e3["comparisons"], e3["beside"], e3["live"]
     full = next(v for k, v in beside.items() if k.startswith("H3b"))
     covered = next(v for k, v in beside.items() if k.startswith("H3c"))
-    passing = e3["adr13"]["works_of_passing"]
+    passing, stopped = e3["adr13"]["works_of_passing"], e3["adr13"]["nothing_to_approve"]
+    no_fix = stopped["n"] - stopped["k"]  # passed every check for a problem without a right fix: never run
     more = live["outcomes_larger_version"]
     fixable, cases = list(compared["H3a"]["differences"]), live_cases(root)
     seeds = (more["worked"] + more["refused"]) // len(cases)
@@ -199,6 +200,8 @@ def macros(root: Path) -> dict[str, str]:
         "EtwoRaisedLow": str(min(first)),
         "EtwoRaisedHigh": str(max(first)),
         "EtwoHealthyHours": f"{alarms['rules/baseline']['exposure_h']:.0f}",
+        "EtwoHoltHours": f"{alarms['holt-winters/baseline']['exposure_h']:.0f}",
+        "EtwoForestHours": f"{alarms['isolation-forest/baseline']['exposure_h']:.0f}",
         "EtwoRolloutHours": f"{alarms['did/cohort']['exposure_h']:.1f}",
         "EtwoHealthyIncidents": word(len(healthy)),
         "EtwoHealthyIncidentRuns": word(len({r["Run"] for r in healthy})),
@@ -223,8 +226,11 @@ def macros(root: Path) -> dict[str, str]:
         "EthreeUnsafeU": str(u["unsafe"]["k"]),
         "EthreeUnsafeDiff": interval(compared["H3b"]),
         "EthreeUnsafeFullDiff": interval(full),
+        "EthreeUnsafeFullp": f"{full['p_sign_flip']:.4f}",
         "EthreePassing": str(passing["n"]),
         "EthreePassingWrong": str(passing["n"] - passing["k"]),
+        "EthreePassingFailed": str(passing["n"] - passing["k"] - no_fix),
+        "EthreePassingNoFix": str(no_fix),
         "EthreeNoFixAnswers": str(g["right_refusals"]["n"]),
         "EthreeSecondUnusable": str(sum(m["unusable"] for m in second)),
         "EthreeSecondAnswers": str(sum(m["questions"] for m in second)),
@@ -253,6 +259,7 @@ def macros(root: Path) -> dict[str, str]:
         "EthreeUndoHigh": f"{live['planted']['undo_s']['max']:.0f}",
         "EthreeT": next(r for r in read(root, INPUTS[5]) if r["Mode"].endswith("(T)"))["Answers"].split("/")[0],
         "EthreeTminusU": added["T minus U, right"]["Mean difference [95% CI]"],
+        "EthreeTminusUp": added["T minus U, right"]["Exact test, p"],
         "EthreeGminusT": added["G minus T, right"]["Mean difference [95% CI]"],
     }
 

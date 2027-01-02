@@ -1,18 +1,19 @@
 % Abstract of the 6-page version: at most 300 words (hack/paper_check.py counts them).
 % No citations, no undefined acronyms. Numbers come from generated/ (paper/tools/).
 \begin{abstract}
-\aidraft{Kubernetes upgrades can break clusters in ways that API-deprecation scanners do not model: a node label
-disappears or a taint appears, and workloads that relied on the old state fail. This paper presents \sysname, a plugin that
-computes such breakage before an upgrade, watches the rollout and helps to repair what fails, without sending cluster
-data to an outside service. Before the upgrade, a knowledge base of typed, source-quoted entries is evaluated against a
-graph of the cluster. For a repair, a small language model on ordinary CPUs gets evidence about the problem and picks
-from changes that code has computed; a person approves, and a change that does not help is undone. In pre-registered
-evaluations, the analysis found every planted risk, but \IncidentDetected of \IncidentCount public outages, and it
-raised \EoneRealFalsePositives false positives on real upgrades. At run time, every injected fault was noticed, but only
-after the damage had begun. For repairs, the results suggest that evidence helps: with it, the model solved
-\EthreeSolvedG of twelve upgrade problems, and \EthreeSolvedU without it. A test added later credits most of this gain
-to naming the problem. About half of the model's own changes that passed all checks did not work, which supports a
-design that applies only computed and approved changes.}
+\aidraft{Kubernetes runs applications in containers on a cluster of machines. An upgrade can break a cluster in ways that
+API-deprecation scanners do not model: a label on a machine disappears, or a mark appears that keeps applications off it,
+and whatever relied on the old state fails. This paper presents \sysname, a plugin that computes such breakage before an
+upgrade, watches the upgrade and helps to repair failures, without sending cluster data to an outside service. It evaluates
+a knowledge base of documented changes, each with its quoted source, against a graph of the cluster. For a repair, code
+computes the possible changes, a small language model on ordinary CPUs picks one, a person approves it, and a change that is
+not confirmed is undone. In pre-registered evaluations, the analysis found every planted risk, but \IncidentDetected of
+\IncidentCount public outages, and it raised \EoneRealFalsePositives false positives on real upgrades. Every injected runtime
+fault was noticed, but only after the damage had begun. By picking, the model solved \EthreeSolvedL of twelve upgrade problems,
+as many as a fixed order without a model. When it wrote the change itself, the results suggest that evidence helps: it solved
+\EthreeSolvedG with it and \EthreeSolvedU without it. A test added later suggests that most of this gain comes from naming the
+problem. About half of the written changes that passed all checks did not repair the problem, which supports applying only
+computed and approved changes.}
 \end{abstract}
 
 % Keywords: at most 5, separated by commas.

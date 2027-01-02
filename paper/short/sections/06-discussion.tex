@@ -2,25 +2,27 @@
 \section{Discussion and Threats to Validity}
 \label{sec:discussion}
 
-\aidraft{\emph{A useful helper within limits, not an autonomous one.} Code finds the problem and computes what may be changed; the
-model chooses and explains; a person approves; and code watches and undoes. Each step covers a measured
-weakness. Within these limits, a small model on ordinary CPUs helps in about half a minute, and no cluster data leaves the
-cluster. A larger model, in the cluster or hosted, may write better changes; this has not been tested.}
+\aidraft{\emph{A useful helper within limits, not an autonomous one.} The model does little without evidence, writes changes that
+pass checks and still fail, and does not say when nothing helps. So code finds the problem and computes what may be changed; the
+model chooses and explains; a person approves; and code watches and undoes. Within these limits, a small model on ordinary CPUs helps in
+about half a minute, and no cluster data leaves the cluster. A larger model, in the cluster or hosted, may write better changes; this
+has not been tested.}
 
 \aidraft{\emph{The KB has to be kept up to date.} Every release of Kubernetes or an add-on needs new entries, each checked by
-hand, and an outdated KB fails silently: its report is just shorter. The outage study shows the cost. A change that no document
+hand, and an outdated KB fails silently: its report is just shorter. A change that no document
 mentions stays invisible, so an empty report means ``no known risk'', not ``safe''.}
 
 \aidraft{\emph{Detection, causes and fixes.} The detectors need a symptom, so they can limit how far a failing rollout spreads but cannot
 prevent its first failure. Causes come from simple rules: an older change to another object is missed, and a workload that was never
 changed can be blamed on its own creation. Core does not read application logs yet, and the model cannot ask for more evidence than
-code has chosen. The list of fixes knows eight kinds of action, so many failures end with advice only, and an undo restores the
-changed fields, not every effect.}
+code has chosen. The list of fixes knows only eight kinds of action. An undo restores the changed fields, not every effect, and cannot
+notice a change that fails only once the upgrade comes.}
 
-\aidraft{\emph{Threats to validity.} Tier~1 and the RQ2 runs inject the change that an upgrade causes; for most scenarios, the
-equivalence is argued, not shown. The author wrote the KB and the scenarios and judged the findings outside the ground truth, and one
-coding-agent session wrote the RQ3 problems; freezing limits this bias but does not remove it. The comparison with the newer checkers
-and mode T came after the results were known. Twelve repairable problems and three runs per runtime scenario can show only large
-differences. One 7B model and few network plugins, versions and platforms were tested, and the agents' overhead was not measured. In the live
+\aidraft{\emph{Threats to validity.} Tier~1, the RQ2 faults and the RQ3 judge imitate the change that an upgrade causes; for most
+scenarios, the equivalence is argued, not shown. The author wrote the KB and the scenarios and judged the findings outside the ground
+truth, and one coding-agent session wrote the RQ3 problems; freezing limits this bias but does not remove it. The instructions forbid
+outside knowledge, which is hard on variant~U: in at least six of the twelve problems, its question lacks a name that the right change
+needs. Twelve repairable problems and three runs per fault can show only large differences. One model family in two
+small sizes and few network plugins, versions and platforms were tested, and the agents' overhead was not measured. In the live
 runs, the applications were minutes old, and a script, not a person, approved every pick. The outages come from one search in
 English and do not show how often upgrades fail.}

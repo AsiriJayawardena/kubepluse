@@ -16,47 +16,27 @@ fixer (right) can change a workload.}}
 \label{fig:architecture}
 \end{figure*}
 
-\aidraft{\sysname installs with one Helm chart (Fig.~\ref{fig:architecture}). Three rules hold throughout: it never
+\aidraft{\sysname installs with one Helm chart (Fig.~\ref{fig:architecture}): an agent on every node and a central
+service, the \emph{core}. Three rules hold throughout: it never
 reads Secrets; everything that leaves the cluster is redacted first; and no workload is changed without a person's
 approval of that exact change.}
 
 \subsection{Cluster Graph and Knowledge Base}
 \label{sec:design-graph}
 
-\aidraft{The analysis works on a \emph{snapshot}: reduced cluster objects and node facts such as kubelet flags, with
-literal environment values masked. From it \sysname builds a graph. Its vertices are the objects and nodes; its edges
-follow Kubernetes semantics: an object selects nodes, a workload is schedulable on nodes after selectors, affinity,
-taints and tolerations, a pod runs on a node, and a Service is backed by pods. Adapters read the selectors inside custom
-resources of Calico, Cilium and MetalLB, which an API scanner treats as opaque. The graph can therefore answer which nodes a
-network policy applies to, or where a pod could run if a node gained a taint.}
+\aidraft{The analysis works on a \emph{snapshot}: reduced cluster objects and facts about each node, such as the flags
+of its kubelet, the program that runs the node's pods. From it \sysname builds a graph. Its vertices are objects and nodes. Its
+edges say which nodes an object selects, where a workload may run, where a pod runs, and which pods stand behind a Service. A
+\emph{taint} keeps pods off a node unless they carry a matching \emph{toleration}. Adapters read the selectors inside custom
+resources of Calico, Cilium and MetalLB, which an API scanner treats as opaque.}
 
-\begin{figure}[!t]
-\centering
-\fbox{\begin{minipage}{0.95\columnwidth}
-\footnotesize\ttfamily\raggedright\aidraft{%
-id: k8s-1.24-kubeadm-master-label-removed\\
-applies: \{version: "1.24",\\
-~~trigger: upgrade\_crosses\_version\}\\
-severity: high\\
-check:\\
-~~kind: selector\_depends\_on\_label\\
-~~params:\\
-~~~~label\_key: node-role.kubernetes.io/master\\
-sources:\\
-~~- \{url: .../CHANGELOG-1.24.md,\\
-~~~~~quote: "... will remove the label ..."\}}
-\end{minipage}}
-\caption{\aidraft{A KB entry, shortened: a node label that version 1.24 removes.}}
-\label{fig:kb-entry}
-\end{figure}
-
-\aidraft{The KB holds what is known about new versions. An entry describes one documented change as declarative YAML
-(Fig.~\ref{fig:kb-entry}): the version, a severity, at least one primary source with a verbatim quote, and one of 12 typed
-check kinds. These cover removed labels and new taints, removed API versions, fields and flags, changed defaults and
-values, and the requirements of nodes and add-ons; two readiness kinds apply to every upgrade, and one only documents. The
+\aidraft{The KB holds what is known about new versions. An entry describes one documented change as declarative YAML: the
+version, a severity, at least one primary source with a verbatim quote, and one of 12 typed check kinds. These cover removed labels and new taints, removed API versions, fields and flags, changed defaults and
+values, and the requirements of nodes and add-ons; two readiness kinds apply to every upgrade, and one only documents. One entry, for
+example, says that version 1.24 removes the \texttt{master} label, and quotes the sentence of the changelog. The
 KB holds no code, so a new change usually needs a new entry, not a new program. Each entry is verified by hand against its
-source, and its check is tested on a positive and a negative example. The version evaluated here has
-\KbEntryCount entries for Kubernetes 1.24 and later.}
+source, and its check is tested on a positive and a negative example. RQ1 uses a frozen version with
+\KbEntryCount entries for Kubernetes 1.24 and later; RQ3 and the later comparison use a later one.}
 
 \subsection{Pre-Change Analyzer}
 \label{sec:design-prechange}
@@ -65,17 +45,17 @@ source, and its check is tested on a positive and a negative example. The versio
 change the analysis is \emph{counterfactual}: it applies the change to a copy of the graph and compares which nodes each
 affected object can use before and after. Only a difference is a finding, so a selector that already accepts the new
 label stays quiet. The other kinds test a predicate, for example that a kubelet runs with a flag that the target removes. A
-live object does not show which API version it was written with, because the API server converts it; \sysname reads
-that version from the object's managed fields and last-applied annotation.}
+live object does not show which API version it was written with, because the API server, through which every change
+passes, converts it; \sysname reads that version from the history stored in the object.}
 
-\aidraft{The \emph{readiness rules} do not depend on the version. One simulates draining each node in turn and reports a
-disruption budget that would not let a pod go. The other reports an admission webhook that rejects requests when its
-backend does not answer, covers core objects in the system namespace, and has fewer than two ready backends or all of them
-on one node, since a drain could then block the cluster's own pods.}
+\aidraft{The \emph{readiness rules} do not depend on the version. One simulates emptying (\emph{draining}) each node in turn
+and reports a disruption budget, a limit on how many pods may be down at once, that would not let a pod go. The other concerns
+admission webhooks, programs that the API server asks before it accepts an object. It reports one that blocks requests when it is
+down, covers the system namespace, and has fewer than two ready copies or all of them on one node. Draining that node could
+then keep the cluster's own pods from starting.}
 
 \aidraft{A finding names the object, the field, the node sets before and after, and the entry with its quotes, so an
-operator can check it. A fact that was not collected is reported as a gap and never read as safe. The analyzer is a pure
-function of the snapshot, the KB and the target version.}
+operator can check it. A fact that was not collected is reported as a gap and never read as safe.}
 
 \subsection{Watching a Rollout and Explaining Failures}
 \label{sec:design-detection}
@@ -104,8 +84,8 @@ tool.}
   {\includegraphics[width=\textwidth]{figures/approved-fix-short}}%
   {\fbox{\parbox[c][134bp][c]{0.97\textwidth}{\centering\authorwrites{Run python
    paper/diagrams/tools/build.py --pdf to write figures/approved-fix-short.pdf (this box has its size)}}}}
-\caption{\aidraft{One approved fix, from left to right. What reads the model's answer cannot change a
-workload, and what can change one never asks the model.}}
+\caption{\aidraft{One approved fix, from left to right. The part that reads the model's answer cannot
+change a workload; the part that can change one never asks the model.}}
 \label{fig:approved-fix}
 \end{figure*}
 
@@ -117,7 +97,7 @@ redacted prompts.}
 
 \aidraft{\emph{Evidence.} A small model knows little about a given cluster and may invent names. It therefore gets numbered
 evidence items: the finding, its KB entry with the quoted source, fields of the affected object and its neighbours in the
-graph, and release-note passages retrieved with BM25~\cite{robertson2009bm25}. For an incident, the items are its signals, its
+graph, and release-note passages found by keywords with BM25~\cite{robertson2009bm25}. For an incident, the items are its signals, its
 likely cause and the linked changes. The prompt marks all item text as data, because names and annotations could carry
 instructions.}
 
@@ -128,13 +108,13 @@ gives no hint. The model names one fix, or ``none'', with a reason and the items
 answer. If no usable answer comes in time, a fixed order takes its place.}
 
 \aidraft{\emph{Approving and undoing it.} Carrying out fixes is off by default. A separate program, the \emph{fixer}, holds the
-only permission to change workloads, limited to the namespaces and objects that the operator lists. It tries the fix in a
-server-side dry run, an operator approves one exact change, and the fixer stores the old values before it writes. Core
-then watches the result with fixed rules. After a higher memory limit, for example, the workload must be free of failure
-signals for five minutes, and no new pod may run out of memory. While core cannot see the cluster, a condition counts as
-missing. A change that is not confirmed in time is undone, by the fixer itself if core is down. A later
+only permission to change workloads, limited to the namespaces and objects that the operator lists. It first sends the fix as
+a dry run, which the API server checks but does not store. After an operator has approved this exact change, the fixer saves the
+old values and writes the new ones. Core then watches the result with fixed rules. After a higher memory limit, for example, five
+minutes must pass without a failure signal. A change that is
+not confirmed in time is undone; if core is down, the fixer does this alone. A later
 change by someone else is never overwritten, and a fix that helped only some pods stays until the operator decides.}
 
 \aidraft{\emph{Writing a fix.} For a finding, the model can also write a patch of its own, which is advice only. Code rejects one
 that is malformed, that uses a name no evidence item contains, or that leaves the risk in place on a copy of the
-snapshot, and it flags unsafe ones. Every model call is stored with its redacted prompt and its response.}
+snapshot, and it flags unsafe ones. One that passes is shown to the operator or proposed as a pull request.}

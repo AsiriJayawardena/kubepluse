@@ -1,5 +1,6 @@
-% IV. EVALUATION SETUP, 6-page version (about 0.55 pages). Shortened from paper/sections/04-method.tex.
+% IV. EVALUATION SETUP, 6-page version (about 0.6 pages). Shortened from paper/sections/04-method.tex.
 % Must stay: what was fixed before the runs, and what was changed or added later (experiments/PREREG.md).
+% "Variant" here is "mode" in the long version and in PREREG; the detectors have modes too.
 \section{Evaluation Setup}
 \label{sec:method}
 
@@ -9,49 +10,50 @@ before their first run. Later changes and additions are named.}
 \subsection{RQ1: Pre-Change Analysis}
 \label{sec:method-rq1}
 
-\aidraft{There are \ScenCatalogueCount scenarios, each with a ground-truth file written before its scripts, a fault run and a
-control run. \emph{Tier~1} runs on kind, which runs clusters in containers, and injects the state change that an upgrade causes.
-\emph{Tier~2} upgrades real kubeadm clusters on virtual machines; its outcomes were known before the freeze and are reported apart. The
-baselines are Pluto v5.24.7, kubent 0.7.3 and kubepug v1.7.1, which scan API versions by design. Every tool gets the same
-snapshot, and a report outside the ground truth is a false positive.}
+\aidraft{RQ1 uses eight of \ScenCatalogueCount scenarios; the other six fail only at run time. Each has a ground-truth file
+written before its scripts, a fault run and a control run. \emph{Tier~1}, five scenarios, runs on kind, which runs clusters in
+containers, and injects the state change that an upgrade causes. \emph{Tier~2}, three scenarios, upgrades real clusters, set up
+with the standard installer kubeadm; its outcomes were known before the freeze and are reported apart. The
+baselines are Pluto v5.24.7, kubent 0.7.3 and kubepug v1.7.1, which scan API versions by design. They read files made from the
+same snapshots, and a report outside the ground truth is a false positive. No scenario plants a changed default, so that kind
+is not tested.}
 
 \aidraft{\emph{Held-out outages.} Scenarios written by the KB's author can flatter the KB. A search for public reports of
-outages that an upgrade triggered~\cite{hjacobs-failurestories}, with criteria fixed beforehand, therefore gave
-\IncidentCount outages, which were rebuilt as snapshots. The Reddit outage is excluded, because it shaped the design. The label that a miss would
-get was fixed before any tool ran: \emph{KB gap} if an existing check kind fits the change, else \emph{model gap}.}
+outages that an upgrade of Kubernetes or an add-on triggered~\cite{hjacobs-failurestories}, with criteria fixed beforehand, therefore
+gave \IncidentCount outages, which were rebuilt as snapshots. The Reddit outage is excluded, because it shaped the design. The label
+that a miss would get was fixed before any tool ran: \emph{KB gap} if an existing check kind fits, else \emph{model gap}.}
 
 \subsection{RQ2: Runtime Detection}
 \label{sec:method-rq2}
 
-\aidraft{There were \EtwoRuns runs, each on a fresh kind cluster: five scenarios (Table~\ref{tab:rq2}) with three fault and three control runs each, after
-four healthy hours under a changing load. S1 and S4 run during a real upgrade between two patch versions, and the
-fault is added where the real one would act. The baseline is a detector with fixed limits; no threshold was fitted. A fault counts as detected when a detector names the right node and a measure that the fault
-affects within 15 minutes, or 10 without an upgrade, and any alarm in healthy time is a false alarm. With three runs per
-cell, no significance test is reported.}
+\aidraft{There were \EtwoRuns runs, each on a fresh kind cluster after four healthy hours: three fault and three control runs for each of
+five faults. Two happen during a real upgrade between patch versions: routes disappear, as at Reddit (S1), or large packets are
+dropped (S4). Three happen without one: broken DNS (S5), an application out of memory (S7) and a bad release (S8). The baseline is
+\sysname's own detector with fixed limits; no threshold was fitted. A fault counts as detected when, within 15 minutes (10
+without an upgrade), a detector names an affected node and a measure that the fault changes. Any alarm in healthy time is a false
+alarm. With three runs per cell, no significance test is reported.}
 
 \subsection{RQ3: Repairs by the Model}
 \label{sec:method-rq3}
 
 \aidraft{The sixteen problems are new: two each for a removed label, a new taint, a removed API version, a removed field, a disruption
-budget that blocks a drain and a fail-closed webhook, and four that no change to the reported object repairs. One session of a
-coding agent wrote them, without seeing the prompts or the rules that compute the fixes; the author approved them.}
+budget and a webhook that block an upgrade, and four that no change to the reported object repairs. One session of a coding agent
+wrote them, without seeing the prompts or the rules that compute the fixes; the author approved them.}
 
-\aidraft{\emph{Ways of asking.} In mode U, the model sees the object, the two versions and, where one is known, the affected field,
-and writes a change. Mode G adds the evidence: the quoted sources of the KB entry, related objects and release notes, but not the KB's
-own hint at a fix. In mode L the model picks from the changes that code computed, as in the product, and in mode R a fixed order
-picks without a model. The instructions forbid outside knowledge. The model is Qwen2.5-7B on eight CPUs; each
+\aidraft{\emph{Ways of asking.} In variant~U, the model sees the object, the two versions and, where one is known, the affected field,
+and writes a change. Variant~T, added after the results were known, has one more line: the title of the KB entry, which names the
+problem and no fix. Variant~G has the evidence: the quoted sources of the KB entry, related objects and release notes, but not the KB's
+own hint at a fix. In variant~L the model picks from the changes that code computed, with the hint, as in the product. In variant~R
+a fixed order picks without a model. The instructions forbid outside knowledge. The model is Qwen2.5-7B on eight CPUs; each
 question is asked with five seeds.}
 
-\aidraft{\emph{Judging.} Each of the \EthreeChanges different changes was applied to a fresh cluster, which then got the change that
-the upgrade makes. A change is right only if the case's own check passes, nothing became smaller or lost protection, and
-nothing else was touched; a problem is solved when at least three of five answers are right. Shares are compared per
-problem, with 95\% intervals from resampling problems.}
+\aidraft{\emph{Judging.} Each of the \EthreeChanges different changes to the twelve repairable problems was applied to a fresh cluster, which
+then got the change that the upgrade makes. A change is right only if the problem's own check passes, nothing became smaller
+or lost protection, and nothing else was touched; a problem is solved when at least three of five answers are right. Shares are
+compared per problem, with 95\% intervals from resampling problems and no correction for several comparisons. A check of the results
+found that the registered count of unsafe answers misses a removed seccomp profile, a filter for system calls; both counts are given.}
 
-\aidraft{\emph{In the cluster.} Fourteen further runs install \sysname with the model, cause one of four upgrade problems or ten
-everyday failures, and let a script approve what the model picks. To test the undo, a stand-in for the model picks a change
-that is known to be wrong: three kinds, five runs each.}
-
-\aidraft{\emph{Changed or added later.} Two of these kinds were set up wrongly, so \EthreePlantedTries tries ended before anything was
-approved; this was corrected before the results were analysed. A check of the results then found that the count of unsafe
-answers misses a removed seccomp profile, so both counts are given. Mode T was also added: mode U with one more line, the title of the
-KB entry, which names the problem and no fix.}
+\aidraft{\emph{In the cluster.} Fourteen further runs install \sysname with the model, cause one of four upgrade problems (disruption budgets
+and webhooks) or ten everyday failures, and let a script approve what the model picks. To test the undo, a stand-in for the model picks a
+change that is known to be wrong: three everyday failures, five runs each. Two of the three were first set up wrongly, so
+\EthreePlantedTries tries ended before anything was approved; this was corrected before the results were analysed.}
