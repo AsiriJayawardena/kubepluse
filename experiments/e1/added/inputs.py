@@ -32,7 +32,7 @@ class Planted:
 class Input:
     id: str
     dir: Path | None  # None: an empty cluster
-    profiles: tuple[str, ...]  # the first is scanned; S2 also makes a cluster of the target version
+    profiles: tuple[str, ...]  # the first is scanned; some setups also make a cluster of the target version
     target: str
     mode: str  # KP_MODE of setup.sh
     after_control: bool
@@ -71,13 +71,12 @@ def load_inputs(config: Mapping[str, Any], repo: Path = REPO) -> Iterator[Input]
             doc = yaml.safe_load((folder / "scenario.yaml").read_text(encoding="utf-8"))
             target = entry["target"]
             findings = dotted(doc, "ground_truth.pre_change.expected_findings")
-        keep = profiles if "S2" in entry["id"] else profiles[:1]
         units = tuple(_planted(f, kb) for f in findings)
         clean = bool(entry.get("clean"))
         yield Input(
             entry["id"],
             folder,
-            keep,
+            profiles,
             target,
             entry.get("mode", "fault"),
             entry.get("after") == "control",

@@ -24,11 +24,10 @@ def test_the_inputs_hold_every_planted_risk_of_e1_and_e3() -> None:
     assert INPUTS["S2-current"].absent == INPUTS["S2"].planted
     assert (INPUTS["empty"].planted, INPUTS["empty"].absent) == ((), ())
     assert INPUTS["S3"].moments == ("before", "control")
-    assert INPUTS["S2"].profiles == (
-        "single-v1-24",
-        "single-v1-25",
-    )  # setup.sh makes both, so both are deleted
-    assert all(len(i.profiles) == 1 for i in INPUTS.values() if not i.id.startswith("S2"))
+    # Some setups make a second cluster, of the target version. All that are named get deleted.
+    two = {i.id for i in INPUTS.values() if len(i.profiles) == 2}
+    assert two == {"S2", "S2-current", "c05", "c06", "c07", "c08"}
+    assert INPUTS["c05"].profiles == ("single-v1-24", "single-v1-25")
     categories = {u.category for i in INPUTS.values() for u in i.planted}
     assert categories == set(CONFIG["accepted"])
 
