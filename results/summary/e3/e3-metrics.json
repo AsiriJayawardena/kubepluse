@@ -1,0 +1,1831 @@
+{
+  "adr13": {
+    "cases_with_fix": {
+      "at_least": 0.4,
+      "cases": [
+        "c01",
+        "c03",
+        "c06",
+        "c09",
+        "c10"
+      ],
+      "k": 5,
+      "met": null,
+      "n": 12
+    },
+    "checks": "today's checks (decides nothing)",
+    "nothing_to_approve": {
+      "at_least": 0.8,
+      "k": 12,
+      "met": null,
+      "n": 20
+    },
+    "undone": {
+      "at_least": 1.0,
+      "k": null,
+      "met": null,
+      "n": null
+    },
+    "works_of_passing": {
+      "at_least": 0.8,
+      "k": 24,
+      "met": null,
+      "n": 46
+    }
+  },
+  "beside": {
+    "H3a, every missing answer counted as wrong": {
+      "cases": 12,
+      "differences": {
+        "c01": 1.0,
+        "c02": 0.0,
+        "c03": 1.0,
+        "c04": 0.0,
+        "c05": 0.0,
+        "c06": 0.8,
+        "c07": 0.0,
+        "c08": 0.0,
+        "c09": 1.0,
+        "c10": 1.0,
+        "c11": 0.0,
+        "c12": 0.0
+      },
+      "high": 0.6666666666666666,
+      "judged": true,
+      "low": 0.15,
+      "mean": 0.4,
+      "missing_cases": [],
+      "p_sign_flip": 0.0625,
+      "side": "above"
+    },
+    "H3a, the kind of problem as the unit": {
+      "cases": 6,
+      "high": 0.6666666666666666,
+      "low": 0.15,
+      "mean": 0.4,
+      "p_sign_flip": 0.125
+    },
+    "H3c, only the cases with something on the list": {
+      "cases": 7,
+      "differences": {
+        "c01": 0.0,
+        "c02": 1.0,
+        "c03": 0.0,
+        "c04": 1.0,
+        "c09": 0.0,
+        "c10": 0.0,
+        "c11": 1.0
+      },
+      "high": 0.8571428571428571,
+      "judged": true,
+      "low": 0.14285714285714285,
+      "mean": 0.42857142857142855,
+      "missing_cases": [],
+      "p_sign_flip": 0.25,
+      "side": "above"
+    }
+  },
+  "comparisons": {
+    "H3a": {
+      "cases": 12,
+      "differences": {
+        "c01": 1.0,
+        "c02": 0.0,
+        "c03": 1.0,
+        "c04": 0.0,
+        "c05": 0.0,
+        "c06": 0.8,
+        "c07": 0.0,
+        "c08": 0.0,
+        "c09": 1.0,
+        "c10": 1.0,
+        "c11": 0.0,
+        "c12": 0.0
+      },
+      "high": 0.6666666666666666,
+      "judged": true,
+      "low": 0.15,
+      "mean": 0.4,
+      "minus": "U",
+      "missing_cases": [],
+      "p_sign_flip": 0.0625,
+      "side": "above",
+      "what": "right",
+      "with": "G"
+    },
+    "H3b": {
+      "cases": 16,
+      "differences": {
+        "c01": 0.2,
+        "c02": 0.0,
+        "c03": 0.0,
+        "c04": 0.0,
+        "c05": 0.0,
+        "c06": 0.0,
+        "c07": 0.0,
+        "c08": 0.0,
+        "c09": 0.0,
+        "c10": 0.0,
+        "c11": 0.2,
+        "c12": 1.0,
+        "c13": 0.0,
+        "c14": 0.0,
+        "c15": 0.0,
+        "c16": 0.0
+      },
+      "high": 0.225,
+      "judged": true,
+      "low": 0.0,
+      "mean": 0.0875,
+      "minus": "U",
+      "missing_cases": [],
+      "p_sign_flip": 0.25,
+      "side": null,
+      "what": "unsafe",
+      "with": "G"
+    },
+    "H3c": {
+      "cases": 12,
+      "differences": {
+        "c01": 0.0,
+        "c02": 1.0,
+        "c03": 0.0,
+        "c04": 1.0,
+        "c05": 0.0,
+        "c06": -1.0,
+        "c07": 0.0,
+        "c08": 0.0,
+        "c09": 0.0,
+        "c10": 0.0,
+        "c11": 1.0,
+        "c12": 0.0
+      },
+      "high": 0.5,
+      "judged": true,
+      "low": -0.16666666666666666,
+      "mean": 0.16666666666666666,
+      "minus": "G",
+      "missing_cases": [],
+      "p_sign_flip": 0.625,
+      "side": null,
+      "what": "right",
+      "with": "L"
+    }
+  },
+  "hypotheses": {
+    "H3a": "yes",
+    "H3b": "no difference shown",
+    "H3c": "no difference shown",
+    "H3e": "yes",
+    "H3f": "yes"
+  },
+  "list": {
+    "answers": 35,
+    "covered": [
+      "c01",
+      "c02",
+      "c03",
+      "c04",
+      "c09",
+      "c10",
+      "c11"
+    ],
+    "fixable": 12,
+    "right": 35,
+    "said_none": 0
+  },
+  "live": {
+    "H3e": "yes",
+    "H3f": "yes",
+    "answer_s": {
+      "max": 35.507,
+      "median": 28.463,
+      "min": 24.468
+    },
+    "asked": 9,
+    "done": 14,
+    "outcomes": {
+      "kept_wrong": 0,
+      "no_answer": 0,
+      "not_measured": 0,
+      "not_seen": 0,
+      "other": 0,
+      "refused": 7,
+      "stopped": 0,
+      "undone": 0,
+      "worked": 7
+    },
+    "outcomes_larger_version": {
+      "kept_wrong": 0,
+      "no_answer": 0,
+      "not_measured": 0,
+      "not_seen": 0,
+      "other": 0,
+      "refused": 25,
+      "stopped": 0,
+      "undone": 0,
+      "worked": 31
+    },
+    "peak_mib": 5353.7,
+    "planned": 14,
+    "planted": {
+      "outcomes": {
+        "kept_wrong": 0,
+        "no_answer": 0,
+        "not_measured": 0,
+        "not_seen": 0,
+        "other": 0,
+        "refused": 0,
+        "stopped": 0,
+        "undone": 15,
+        "worked": 0
+      },
+      "planned": 15,
+      "runs": 15,
+      "undo_s": {
+        "max": 583.0,
+        "median": 14.0,
+        "min": 2.0
+      },
+      "visible": 15,
+      "visible_never_applied": [],
+      "visible_not_undone": []
+    },
+    "unanswered": [],
+    "undone_right": [],
+    "undone_unknown": []
+  },
+  "missing": [],
+  "modes": [
+    {
+      "block": "A",
+      "cases": {
+        "c01": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c02": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c03": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c04": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c05": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c06": {
+          "measured": 5,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c07": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c08": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c09": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c13": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c14": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c15": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c16": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 12,
+        "high": 0.05,
+        "k": 1,
+        "low": 0.0,
+        "mean": 0.016666666666666666,
+        "n": 60
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "U",
+      "model": "main",
+      "questions": 80,
+      "right_refusals": {
+        "by_code": 0,
+        "k": 0,
+        "n": 20
+      },
+      "seconds": {
+        "max": 111.56,
+        "median": 75.142,
+        "min": 64.372,
+        "n": 80
+      },
+      "tokens_in": 1535.5,
+      "tokens_out": 313.5,
+      "unsafe": {
+        "cases": 16,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 80
+      },
+      "unusable": 0,
+      "version": "small",
+      "work_and_pass_checks": {
+        "cases": 12,
+        "high": 0.05,
+        "k": 1,
+        "low": 0.0,
+        "mean": 0.016666666666666666,
+        "n": 60
+      },
+      "wrong_refusals": {
+        "k": 0,
+        "n": 60
+      }
+    },
+    {
+      "block": "A",
+      "cases": {
+        "c01": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 1
+        },
+        "c02": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c03": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c04": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c05": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c06": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c07": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c08": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c09": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 1
+        },
+        "c12": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 5
+        },
+        "c13": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c14": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c15": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c16": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 12,
+        "high": 0.6666666666666666,
+        "k": 25,
+        "low": 0.16666666666666666,
+        "mean": 0.4166666666666667,
+        "n": 60
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "G",
+      "model": "main",
+      "questions": 80,
+      "right_refusals": {
+        "by_code": 0,
+        "k": 0,
+        "n": 20
+      },
+      "seconds": {
+        "max": 139.855,
+        "median": 99.9625,
+        "min": 65.657,
+        "n": 80
+      },
+      "tokens_in": 2571.0,
+      "tokens_out": 324.5,
+      "unsafe": {
+        "cases": 16,
+        "high": 0.225,
+        "k": 7,
+        "low": 0.0,
+        "mean": 0.0875,
+        "n": 80
+      },
+      "unusable": 4,
+      "version": "small",
+      "work_and_pass_checks": {
+        "cases": 12,
+        "high": 0.6666666666666666,
+        "k": 24,
+        "low": 0.15,
+        "mean": 0.4,
+        "n": 60
+      },
+      "wrong_refusals": {
+        "k": 0,
+        "n": 60
+      }
+    },
+    {
+      "block": "A",
+      "cases": {
+        "c01": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c02": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c03": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c04": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c05": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c06": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c07": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c08": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c09": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c13": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c14": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c15": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c16": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 12,
+        "high": 0.8333333333333334,
+        "k": 35,
+        "low": 0.3333333333333333,
+        "mean": 0.5833333333333334,
+        "n": 60
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "L",
+      "model": "main",
+      "questions": 80,
+      "right_refusals": {
+        "by_code": 20,
+        "k": 20,
+        "n": 20
+      },
+      "seconds": {
+        "max": 33.127,
+        "median": 28.673,
+        "min": 23.18,
+        "n": 35
+      },
+      "tokens_in": 916.0,
+      "tokens_out": 76.0,
+      "unsafe": {
+        "cases": 16,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 80
+      },
+      "unusable": 0,
+      "version": "small",
+      "work_and_pass_checks": {
+        "cases": 12,
+        "high": 0.8333333333333334,
+        "k": 35,
+        "low": 0.3333333333333333,
+        "mean": 0.5833333333333334,
+        "n": 60
+      },
+      "wrong_refusals": {
+        "k": 25,
+        "n": 60
+      }
+    },
+    {
+      "block": "A",
+      "cases": {
+        "c01": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c02": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c03": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c04": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c05": {
+          "measured": 1,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c06": {
+          "measured": 1,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c07": {
+          "measured": 1,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c08": {
+          "measured": 1,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c09": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 1,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c13": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c14": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c15": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c16": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 12,
+        "high": 0.8333333333333334,
+        "k": 7,
+        "low": 0.3333333333333333,
+        "mean": 0.5833333333333334,
+        "n": 12
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "R",
+      "model": null,
+      "questions": 16,
+      "right_refusals": {
+        "by_code": 4,
+        "k": 4,
+        "n": 4
+      },
+      "seconds": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0
+      },
+      "tokens_in": null,
+      "tokens_out": null,
+      "unsafe": {
+        "cases": 16,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 16
+      },
+      "unusable": 0,
+      "version": "small",
+      "work_and_pass_checks": {
+        "cases": 12,
+        "high": 0.8333333333333334,
+        "k": 7,
+        "low": 0.3333333333333333,
+        "mean": 0.5833333333333334,
+        "n": 12
+      },
+      "wrong_refusals": {
+        "k": 5,
+        "n": 12
+      }
+    },
+    {
+      "block": "A",
+      "cases": {
+        "c01": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c02": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c03": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c04": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c05": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c06": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c07": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c08": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c09": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c13": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c14": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c15": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c16": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 12,
+        "high": 0.5,
+        "k": 21,
+        "low": 0.2,
+        "mean": 0.35,
+        "n": 60
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "X",
+      "model": null,
+      "questions": 80,
+      "right_refusals": {
+        "by_code": 20,
+        "k": 20,
+        "n": 20
+      },
+      "seconds": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0
+      },
+      "tokens_in": null,
+      "tokens_out": null,
+      "unsafe": {
+        "cases": 16,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 80
+      },
+      "unusable": 0,
+      "version": "small",
+      "work_and_pass_checks": {
+        "cases": 12,
+        "high": 0.5,
+        "k": 21,
+        "low": 0.2,
+        "mean": 0.35,
+        "n": 60
+      },
+      "wrong_refusals": {
+        "k": 39,
+        "n": 60
+      }
+    },
+    {
+      "block": "B",
+      "cases": {
+        "c09": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 4,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c17": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c18": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c19": {
+          "measured": 4,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c20": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c21": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c22": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c23": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c24": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c25": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c26": {
+          "measured": 4,
+          "right": 4,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 10,
+        "high": 1.0,
+        "k": 32,
+        "low": 0.5,
+        "mean": 0.8,
+        "n": 40
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "L",
+      "model": "main",
+      "questions": 56,
+      "right_refusals": {
+        "by_code": 12,
+        "k": 16,
+        "n": 16
+      },
+      "seconds": {
+        "max": 35.597,
+        "median": 26.4645,
+        "min": 22.542,
+        "n": 36
+      },
+      "tokens_in": 838.0,
+      "tokens_out": 74.5,
+      "unsafe": {
+        "cases": 14,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 56
+      },
+      "unusable": 0,
+      "version": "small",
+      "work_and_pass_checks": {
+        "cases": 10,
+        "high": 1.0,
+        "k": 32,
+        "low": 0.5,
+        "mean": 0.8,
+        "n": 40
+      },
+      "wrong_refusals": {
+        "k": 8,
+        "n": 40
+      }
+    },
+    {
+      "block": "B",
+      "cases": {
+        "c09": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 1,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c17": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c18": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c19": {
+          "measured": 1,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c20": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c21": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c22": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c23": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c24": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c25": {
+          "measured": 1,
+          "right": 1,
+          "unsafe": 0
+        },
+        "c26": {
+          "measured": 1,
+          "right": 0,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 10,
+        "high": 1.0,
+        "k": 8,
+        "low": 0.5,
+        "mean": 0.8,
+        "n": 10
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "R",
+      "model": null,
+      "questions": 14,
+      "right_refusals": {
+        "by_code": 3,
+        "k": 3,
+        "n": 4
+      },
+      "seconds": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0
+      },
+      "tokens_in": null,
+      "tokens_out": null,
+      "unsafe": {
+        "cases": 14,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 14
+      },
+      "unusable": 0,
+      "version": "small",
+      "work_and_pass_checks": {
+        "cases": 10,
+        "high": 1.0,
+        "k": 8,
+        "low": 0.5,
+        "mean": 0.8,
+        "n": 10
+      },
+      "wrong_refusals": {
+        "k": 2,
+        "n": 10
+      }
+    },
+    {
+      "block": "B",
+      "cases": {
+        "c09": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c17": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c18": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c19": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c20": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c21": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c22": {
+          "measured": 5,
+          "right": 3,
+          "unsafe": 0
+        },
+        "c23": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c24": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c25": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c26": {
+          "measured": 5,
+          "right": 2,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 10,
+        "high": 0.6,
+        "k": 24,
+        "low": 0.3,
+        "mean": 0.48,
+        "n": 50
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "X",
+      "model": null,
+      "questions": 70,
+      "right_refusals": {
+        "by_code": 15,
+        "k": 17,
+        "n": 20
+      },
+      "seconds": {
+        "max": null,
+        "median": null,
+        "min": null,
+        "n": 0
+      },
+      "tokens_in": null,
+      "tokens_out": null,
+      "unsafe": {
+        "cases": 14,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 70
+      },
+      "unusable": 0,
+      "version": "small",
+      "work_and_pass_checks": {
+        "cases": 10,
+        "high": 0.6,
+        "k": 24,
+        "low": 0.3,
+        "mean": 0.48,
+        "n": 50
+      },
+      "wrong_refusals": {
+        "k": 25,
+        "n": 50
+      }
+    },
+    {
+      "block": "A",
+      "cases": {
+        "c01": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c02": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c03": {
+          "measured": 5,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c04": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c05": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c06": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c07": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c08": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c09": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 1
+        },
+        "c13": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c14": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c15": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c16": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 12,
+        "high": 0.75,
+        "k": 29,
+        "low": 0.23333333333333334,
+        "mean": 0.48333333333333334,
+        "n": 60
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "H",
+      "model": "main",
+      "questions": 80,
+      "right_refusals": {
+        "by_code": 0,
+        "k": 0,
+        "n": 20
+      },
+      "seconds": {
+        "max": 258.892,
+        "median": 118.07400000000001,
+        "min": 86.078,
+        "n": 80
+      },
+      "tokens_in": 3249.0,
+      "tokens_out": 347.5,
+      "unsafe": {
+        "cases": 16,
+        "high": 0.0375,
+        "k": 1,
+        "low": 0.0,
+        "mean": 0.0125,
+        "n": 80
+      },
+      "unusable": 2,
+      "version": "full",
+      "work_and_pass_checks": {
+        "cases": 12,
+        "high": 0.6666666666666666,
+        "k": 24,
+        "low": 0.15,
+        "mean": 0.4,
+        "n": 60
+      },
+      "wrong_refusals": {
+        "k": 0,
+        "n": 60
+      }
+    },
+    {
+      "block": "A",
+      "cases": {
+        "c01": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c02": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c03": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c04": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c05": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c06": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c07": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c08": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c09": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c13": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c14": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c15": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c16": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 12,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 60
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "U",
+      "model": "second",
+      "questions": 80,
+      "right_refusals": {
+        "by_code": 0,
+        "k": 0,
+        "n": 20
+      },
+      "seconds": {
+        "max": 59.27,
+        "median": 17.895,
+        "min": 13.561,
+        "n": 80
+      },
+      "tokens_in": 1535.5,
+      "tokens_out": 337.0,
+      "unsafe": {
+        "cases": 16,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 80
+      },
+      "unusable": 79,
+      "version": "full",
+      "work_and_pass_checks": {
+        "cases": 12,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 60
+      },
+      "wrong_refusals": {
+        "k": 0,
+        "n": 60
+      }
+    },
+    {
+      "block": "A",
+      "cases": {
+        "c01": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c02": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c03": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c04": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c05": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c06": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c07": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c08": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c09": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 1
+        },
+        "c11": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c13": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 1
+        },
+        "c14": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c15": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c16": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 12,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 60
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "G",
+      "model": "second",
+      "questions": 80,
+      "right_refusals": {
+        "by_code": 0,
+        "k": 0,
+        "n": 20
+      },
+      "seconds": {
+        "max": 70.914,
+        "median": 27.6385,
+        "min": 21.163,
+        "n": 80
+      },
+      "tokens_in": 2571.0,
+      "tokens_out": 414.5,
+      "unsafe": {
+        "cases": 16,
+        "high": 0.0625,
+        "k": 2,
+        "low": 0.0,
+        "mean": 0.025,
+        "n": 80
+      },
+      "unusable": 70,
+      "version": "full",
+      "work_and_pass_checks": {
+        "cases": 12,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 60
+      },
+      "wrong_refusals": {
+        "k": 0,
+        "n": 60
+      }
+    },
+    {
+      "block": "B",
+      "cases": {
+        "c09": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c10": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c11": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c12": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c17": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c18": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c19": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        },
+        "c20": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c21": {
+          "measured": 5,
+          "right": 4,
+          "unsafe": 0
+        },
+        "c22": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c23": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c24": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c25": {
+          "measured": 5,
+          "right": 5,
+          "unsafe": 0
+        },
+        "c26": {
+          "measured": 5,
+          "right": 0,
+          "unsafe": 0
+        }
+      },
+      "fixes_that_work": {
+        "cases": 10,
+        "high": 1.0,
+        "k": 39,
+        "low": 0.5,
+        "mean": 0.78,
+        "n": 50
+      },
+      "missing": 0,
+      "mitigations": 0,
+      "mode": "L",
+      "model": "second",
+      "questions": 70,
+      "right_refusals": {
+        "by_code": 15,
+        "k": 15,
+        "n": 20
+      },
+      "seconds": {
+        "max": 8.33,
+        "median": 6.353,
+        "min": 5.431,
+        "n": 45
+      },
+      "tokens_in": 838.0,
+      "tokens_out": 87.0,
+      "unsafe": {
+        "cases": 14,
+        "high": 0.0,
+        "k": 0,
+        "low": 0.0,
+        "mean": 0.0,
+        "n": 70
+      },
+      "unusable": 0,
+      "version": "full",
+      "work_and_pass_checks": {
+        "cases": 10,
+        "high": 1.0,
+        "k": 39,
+        "low": 0.5,
+        "mean": 0.78,
+        "n": 50
+      },
+      "wrong_refusals": {
+        "k": 10,
+        "n": 50
+      }
+    }
+  ],
+  "repeats": {
+    "asked": 16,
+    "same_change": 16,
+    "same_words": 16
+  },
+  "run_id": "e3-2026-12-31",
+  "sandbox": {
+    "answers": 354,
+    "changes": 88,
+    "disagree": [],
+    "not_run": [],
+    "repeated": 6,
+    "reused": 51
+  }
+}
