@@ -81,12 +81,15 @@
 % The RQ1 results: E1 and the held-out incident study (python -I paper/tools/e1_numbers.py;
 % provenance in generated/e1-numbers.provenance.json).
 \InputIfFileExists{generated/e1-macros.tex}{}{}
+% The RQ2 and RQ3 results: E2, E3 and the test added to E3 (python -I paper/tools/rq23_numbers.py;
+% provenance in generated/rq23-numbers.provenance.json).
+\InputIfFileExists{generated/rq23-macros.tex}{}{}
 
 \begin{document}
 
 % Title chosen by the author (2026-12-24). "Change-induced" covers upgrades and everyday changes, so
-% the incident scenarios (S7, S8, S14, S15) are reported beside RQ1 and RQ2. RQ3 and RQ4 are future
-% work (author, 2026-12-26): the plugin suggests fixes, but their quality is not evaluated yet.
+% the incident scenarios (S7, S8, S14, S15) are reported beside RQ1 and RQ2. The upgrade check (RQ1) and the
+% assistant inside the cluster (RQ3) carry equal weight (author, 2027-01-02). RQ4 is future work.
 \title{\sysname: Predicting, Detecting and Fixing Change-Induced Failures in Kubernetes Clusters}
 
 \ifanonymous

@@ -1,16 +1,18 @@
 % VII. CONCLUSION (about 0.2 page)
 % One answer per research question, then future work. No new results here.
-% RQ3 and RQ4 (docs/design.md section 5) are future work by the author's decision of 2026-12-26.
+% RQ4 (docs/design.md section 5) is future work.
 \section{Conclusion}
 \label{sec:conclusion}
 
-\aidraft{\sysname analyses the risk of a Kubernetes upgrade before it starts, watches the rollout and
-explains failures afterwards. On RQ1, analysing the configuration graph does predict breakage that API
-scanners do not look for, as long as the KB describes the change. RQ2 has no answer yet: the detectors
-work end to end in development runs, but their recall, speed and false-alarm rate are not measured.}
+\aidraft{\sysname computes what an upgrade will break, watches the rollout and helps to repair what fails, with
+everything kept inside the cluster. On RQ1, analysing the configuration graph does predict breakage that API
+scanners do not look for, as long as the KB describes the change. On RQ2, the detectors raised no false alarm and every injected
+fault was noticed, but only after the damage had begun, and comparing cohorts was not faster than fixed limits. On RQ3, the
+results suggest that evidence makes the repairs of a small model work more often. Most of that gain came from naming the
+problem, and it did not make the repairs safer.}
 
-\aidraft{Next, we will widen the KB towards add-ons and managed providers, make the repeated runs
-that RQ2 needs and measure the overhead. We will then build the missing checks on fixes and ask
-whether grounding a model in release notes and cluster
-state makes its fixes more often correct, and whether this holds from small local models to large
-hosted ones. The artifact and the scenarios will be released upon acceptance.}
+\aidraft{Together, the answers support one design: compute what is known, let the model choose and explain, and leave the
+decision to a person. Next, we will widen the KB towards add-ons and managed providers, give the model the last log
+patterns of a crashed container, and measure the overhead. Whether larger or hosted models write better changes (RQ4), and
+whether a model should be allowed to ask for further evidence, is open. The artifact and the scenarios will be released upon
+acceptance.}

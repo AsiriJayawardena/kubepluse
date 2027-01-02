@@ -28,8 +28,9 @@ targets node-by-node Kubernetes upgrades, where upgraded and pending nodes form 
 
 \aidraft{\emph{LLMs for operations.} K8sGPT scans clusters and explains problems in
 plain language~\cite{k8sgpt}. AIOpsLab~\cite{chen2025aiopslab} and ITBench~\cite{jha2025itbench}
-evaluate AI agents on injected faults and real-world scenarios. In \sysname the model only suggests a
-fix from numbered evidence, and code checks the answer (Table~\ref{tab:related}).}
+evaluate AI agents on injected faults and real-world scenarios. In \sysname the model picks from
+changes that code has computed, and a change that a person approved is watched and undone when it fails
+(Table~\ref{tab:related}).}
 
 \begin{table}[!t]
 \caption{\aidraft{Documented capabilities of related tools and work}}
@@ -46,12 +47,12 @@ Gandalf~\cite{li2020gandalf} & -- & -- & $\checkmark$ & -- & provider service \\
 SCWarn~\cite{zhao2021scwarn} & -- & -- & $\checkmark$ & -- & n/c \\
 Coroot~\cite{coroot-deploytracking} & -- & -- & $\checkmark^{b}$ & n/c & n/c \\
 K8sGPT~\cite{k8sgpt} & -- & -- & -- & diagnosis & CLI \\
-\sysname & $\checkmark$ & $\checkmark$ & $\checkmark^{c}$ & suggested fix & in-cluster, CLI \\
+\sysname & $\checkmark$ & $\checkmark$ & $\checkmark^{c}$ & picks a fix & in-cluster, CLI \\
 \bottomrule
 \end{tabular}
 \par\smallskip
 \parbox{\columnwidth}{\raggedright\aidraft{API: removed API versions. Config.: semantic analysis of
 configuration before a change. Change: detection tied to a rollout. $\checkmark$: documented or, for
 \sysname, implemented; --: not documented; n/c: not checked. $^{a}$Software configuration.
-$^{b}$Application releases. $^{c}$Not yet evaluated.}}
+$^{b}$Application releases. $^{c}$Evaluated for RQ2.}}
 \end{table}

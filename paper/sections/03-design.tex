@@ -259,8 +259,11 @@ what happens with the answer.}
 so the model can run inside the cluster. The chart then deploys a llama.cpp server on ordinary CPUs with an
 openly licensed Qwen2.5 instruction model of 1.5 or 7 billion parameters, quantized to 4 bits. The weights
 are downloaded once and checked against a pinned hash. The server holds no cluster credentials and accepts
-requests only from the core service, so no prompt leaves the cluster. Any other OpenAI-compatible endpoint can
-take its place.}
+requests only from the core service, so no prompt leaves the cluster. This is the smallest setup, not a fixed one.
+An operator with more hardware can name a larger model file, and any OpenAI-compatible endpoint, a hosted one
+included, can take the server's place. Then the redacted prompts do leave the cluster, so this has to be
+configured on purpose. Every model is used for the same three tasks: to pick a fix, to explain an incident, and to
+write a change for a person to review.}
 
 \aidraft{\emph{Evidence.} A small model knows little about a given cluster and may invent names. It therefore
 receives numbered evidence items: the finding, its KB entry with the quoted source, fields of the affected

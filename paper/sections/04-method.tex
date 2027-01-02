@@ -1,9 +1,8 @@
 % IV. EVALUATION SETUP (about 0.45 page)
 % - A. Scenarios and testbed. - B. RQ1 protocol: baselines, metrics, freeze, held-out incidents.
-% - C. RQ2 status.
-% Hypotheses are verbatim from docs/design.md section 5. RQ3 and RQ4 moved to future work by the
-% author's decision of 2026-12-26 (scse-paper skill).
-% Draft status: AI-drafted from experiments/PREREG.md (E1, frozen 2026-12-26), docs/specs/scenarios.md,
+% - C. RQ2 protocol (E2). - D. RQ3 protocol (E3) and the test that was added to it.
+% Hypotheses are verbatim from docs/design.md section 5. RQ4 is future work.
+% Draft status: AI-drafted from experiments/PREREG.md (E1 to E3 with their amendments), docs/specs/scenarios.md,
 % experiments/e1/README.md and experiments/e1/incidents/README.md.
 \section{Evaluation Setup}
 \label{sec:method}
@@ -45,6 +44,44 @@ snapshots, and the label that a miss would get, were committed before any tool r
 \label{sec:method-metrics}
 
 \aidraft{The hypothesis is that ``comparing upgraded and not-yet-upgraded node cohorts detects
-failures faster than static thresholds.'' Testing it needs repeated fault and control runs on fresh
-clusters with calibrated thresholds, which have not been done. We report development runs and claim
-nothing about recall, false alarms or speed.}
+failures faster than static thresholds.'' We made \EtwoRuns runs, each on a fresh kind cluster on a cloud machine that
+did nothing else: five scenarios, each with three fault and three control runs. S1 and S4 run during a real upgrade between
+two patch versions, of the control plane and of a worker, and the fault is added at the point where the real one would act. S5, S7 and S8 involve no upgrade and
+also test whether \sysname wrongly blames one. Every run first watches the healthy cluster for four hours under a
+changing background load.}
+
+\aidraft{The baseline is a detector with fixed limits, such as a probe success below one half or a container that ran out of
+memory. All thresholds are the shipped defaults; none was fitted. A fault counts as detected when a detector
+names the right node and a measure that the fault affects, within 15 minutes, or 10 without an upgrade. Any alarm in healthy
+time is a false alarm. With three runs per cell, we report counts and times and no significance test.}
+
+\subsection{RQ3: Repairs by the Model}
+\label{sec:method-rq3}
+
+\aidraft{The hypothesis is that ``grounded suggestions are correct more often and unsafe less often than ungrounded
+ones.'' We test it on sixteen upgrade problems: two each for a removed label, a new taint, a removed API version, a
+removed field, a disruption budget that blocks a drain, and a fail-closed webhook, and four that no change to the
+reported object repairs. They are new objects, not the scenarios on which the assistant was built. One session of a
+coding agent wrote them, with the right and wrong answers, without seeing the prompts or the candidate rules.}
+
+\aidraft{\emph{Ways of asking.} In mode U, the model writes a change and sees the object, the two versions and, where one is
+known, the affected field. In mode G it also sees the evidence: the quoted sources of the KB entry, related objects and release notes, but not
+the KB's own hint at a fix. The instructions are the same and forbid knowledge from outside the question. In mode L the
+model picks from the changes that code computed, as in the product, and in mode R a fixed order picks without a model. The
+model is Qwen2.5-7B, quantized to 4 bits, on eight CPUs; each question is asked with five seeds.}
+
+\aidraft{\emph{Judging.} We do not judge a change by reading it. Each of the \EthreeChanges different changes was applied to a
+fresh cluster, which then got the change that the upgrade makes. It is right only if the case's own check passes,
+nothing became smaller or lost protection, and nothing else was touched. A problem counts as solved when at least three
+of the five answers are right. We compare the share of right answers per problem, with 95\% intervals from resampling problems, and
+show an exact paired test beside them.}
+
+\aidraft{\emph{In the cluster.} Fourteen further runs install \sysname with the 7B model in a cluster, cause one of four upgrade
+problems or ten everyday failures, and let a script approve what the model picks. To test the undo, a stand-in for the model picks a
+change that is known to be wrong, three kinds with five runs each.}
+
+\aidraft{\emph{What changed after registration.} Two kinds of planted change were not on \sysname's list as we had set
+them up, so \EthreePlantedTries tries ended before anything was approved; two dated amendments corrected the set-up before the results
+were analysed. After the results were known, a second reader found that our count of unsafe answers misses a removed seccomp
+profile. We keep the registered count and give the full one beside it. We then added one test, mode T: the question of
+mode U with one more line, the title of the KB entry, which names the problem and no fix. It decides no hypothesis.}

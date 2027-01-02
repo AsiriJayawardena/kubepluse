@@ -2,8 +2,8 @@
 % - Upgrade-induced outages, opening with the motivating incident (cite it; see refs.bib).
 % - The gap: API-deprecation scanners miss semantic breakage; runtime alerting is not
 %   rollout-aware.
-% - RQ1 and RQ2 in the exact wording of docs/design.md section 5. RQ3 and RQ4 (remediation) moved to
-%   future work by the author's decision of 2026-12-26.
+% - RQ1 to RQ3 in the exact wording of docs/design.md section 5. RQ4 is future work. RQ1 and RQ3 carry equal
+%   weight (author, 2027-01-02).
 % - Contributions C1 to C4, each scoped to what was built or measured.
 % Draft status: every paragraph below is AI-drafted (\aidraft) and must be rewritten by the
 % author. RQ wording is verbatim from docs/design.md section 5; keep it verbatim.
@@ -41,15 +41,23 @@ their runtime effects~\cite{li2020gandalf,zhao2021scwarn}.}
 
 \aidraft{We present \sysname, an installable plugin that asks three questions about a change.
 \emph{Before} an upgrade, which objects will the target version break? \emph{During} the rollout,
-is it failing? \emph{Afterwards}, what happened, and what would fix it? Our research questions concern
-the first two:}
+is it failing? \emph{Afterwards}, what happened, and what would fix it? Our research questions follow them:}
 
 \aidraft{\begin{itemize}[\IEEEsetlabelwidth{RQ2}]
 \item[RQ1] Can configuration-graph analysis predict upgrade breakage before the upgrade, compared
 with API-deprecation scanners?
 \item[RQ2] Can rollout-aware anomaly detection catch a failing upgrade before it spreads, and at
 what false-positive cost?
+\item[RQ3] Does grounding LLM remediation in release notes and cluster state improve fix correctness?
 \end{itemize}}
+
+\aidraft{Two design goals shape the answers. \emph{Cluster data stays in the cluster.} Configuration reveals how a
+system is built and protected, so the knowledge base, the evidence and the language model all run inside the
+cluster, and no outside service is needed. \emph{The plugin stays cheap.} The model is small and runs on ordinary CPUs,
+so that a monitoring tool does not need a graphics card. A small model knows little and
+makes mistakes. We therefore give it evidence about the problem instead of relying on what it remembers, and let
+code compute what it may choose from. Larger or hosted models can be connected through the same interface; we do not
+evaluate them here.}
 
 \aidraft{The paper contributes:
 \begin{itemize}[\IEEEsetlabelwidth{C4}]
@@ -57,11 +65,16 @@ what false-positive cost?
 against a cluster graph (Sections~\ref{sec:design-graph}--\ref{sec:design-prechange});
 \item[C2] step, cohort and baseline detection on a data path that survives pod-network failure
 (Sections~\ref{sec:design-agent}, \ref{sec:design-detection});
-\item[C3] rule-based incidents linked to recorded changes, and evidence-checked fix suggestions
-(Sections~\ref{sec:design-incidents}, \ref{sec:design-remediation});
-\item[C4] \ScenCatalogueCount scenarios with ground truth, and a pre-registered evaluation of C1 that includes
-\IncidentCount held-out public outages (Sections~\ref{sec:method}, \ref{sec:results}).
+\item[C3] an assistant that runs inside the cluster: code computes the possible fixes, a small model picks one
+from evidence, a person approves it, and it is undone when it fails (Sections~\ref{sec:design-incidents},
+\ref{sec:design-remediation});
+\item[C4] \ScenCatalogueCount scenarios with ground truth, and pre-registered evaluations of C1 to C3, among
+them \IncidentCount held-out public outages and a judge that tries every proposed fix on a real cluster
+(Sections~\ref{sec:method}, \ref{sec:results}).
 \end{itemize}}
 
-\aidraft{The analysis found every planted risk, but \IncidentDetected of the held-out outages, because
-its KB does not describe them. For RQ2 we report development runs only.}
+\aidraft{The results point to one idea: known problems can be computed, and the same knowledge then helps to repair
+them. The analysis found every planted risk, but \IncidentDetected of the held-out outages, mostly because its KB does
+not describe them. The model solved \EthreeSolvedG of twelve upgrade problems when it was shown the evidence, and
+\EthreeSolvedU when it saw the object alone. Its own changes were often wrong even when they passed our checks, which
+supports our decision that \sysname never applies them.}

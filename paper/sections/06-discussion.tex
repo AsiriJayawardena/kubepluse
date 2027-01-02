@@ -2,9 +2,21 @@
 % From the experiment-run skill's threats table, the E1 threats and limitations in
 % experiments/PREREG.md (E1.5, E1.11), experiments/e1/incidents/README.md and the limits listed in
 % docs/research/search-log.md.
-% Draft status: AI-drafted (2026-12-26).
+% E2 and E3: PREREG E2.10, E3.15 and the amendments of E3.
+% Draft status: AI-drafted (2026-12-26, extended 2027-01-02).
 \section{Discussion and Threats to Validity}
 \label{sec:discussion}
+
+\aidraft{\emph{A useful helper within limits, not an autonomous one.} The evaluation shows one division of work that fits a small
+model. Code finds the problem and computes what may be changed; the model chooses and explains; a person approves; and code
+watches and undoes. Each step covers a weakness that we measured: the model does little without evidence, writes changes that pass
+checks and still fail, and does not say when nothing can help. Within these limits, a model with seven billion parameters on
+ordinary CPUs gives usable help in about half a minute, and no cluster data leaves the cluster.}
+
+\aidraft{\emph{A small model is a choice, not a limit of the design.} We kept the model small so that the plugin costs little and
+works without an outside service. A larger model, in the cluster or hosted, connects through the same interface and may write better
+changes; most room for it is where our model was weakest, in writing changes and in refusing. We have not tested this, and it has a
+price: more hardware, or redacted cluster data that leaves the cluster. The approval, the checks and the undo would stay the same.}
 
 \aidraft{\emph{The KB has to be kept up to date.} The analyzer knows only what someone has written down. Every
 release of Kubernetes or an add-on needs new entries, each with a source and a check by hand, and an outdated KB
@@ -16,7 +28,7 @@ entries from release notes for a person to verify; we have not evaluated that.}
 
 \aidraft{\emph{Detection needs a symptom.} The detectors compare measurements, so they can limit how far a failing
 rollout spreads but cannot prevent its first failure. Cohort mode also needs upgraded and pending nodes side by
-side, which very small clusters hardly offer, and the thresholds are not calibrated. On managed services the
+side, which very small clusters hardly offer. In our runs, fixed limits were faster. On managed services the
 control-plane nodes are hidden, so checks on them report ``unknown''.}
 
 \aidraft{\emph{Causes come from simple rules.} The incident engine links the changes of the preceding 30
@@ -27,9 +39,10 @@ cannot ask for more evidence than code has chosen, so a cause that shows only in
 
 \aidraft{\emph{Fixes are few, and an undo is partial.} The list knows eight kinds of action, so many failures end
 with advice only, and a small model can pick a wrong one. An undo restores the changed fields, not every
-effect: pods have restarted meanwhile. Permission to change a workload also amounts to running code as that
+effect: pods have restarted meanwhile. Nor can it see a failure that comes only with the upgrade: such a change looks healthy
+until then. Permission to change a workload also amounts to running code as that
 workload, so the fixer has to be trusted in the namespaces it is given. The agents' overhead is not
-measured, and the quality of the fixes is not evaluated yet.}
+measured.}
 
 \aidraft{\emph{A monitor must not share the dependencies of what it monitors.} Besides cluster DNS, the
 metrics store failed this rule: bound to one node's volume, it could not run while that node was
@@ -37,10 +50,21 @@ drained.}
 
 \aidraft{\emph{Construct validity.} Tier~1 injects the state change that an upgrade causes instead of
 running the upgrade. Only S9, S10 and S13 ran on real upgrades; for the others, S1 included, the
-equivalence is argued, not shown. S4 emulates its MTU fault with packet-length filters.
+equivalence is argued, not shown. In the RQ2 runs, S1 and S4 happened during a real upgrade, but the fault itself was still
+injected. S4 emulates its MTU fault with packet-length filters.
 \emph{Internal validity.} The author wrote the KB and the scenarios, judged the findings outside the
 ground truth, and knew the KB when the incidents were rebuilt. Freezing the KB, the protocol and the
 gap labels before the runs limits this bias but does not remove it.}
+
+\aidraft{\emph{Few problems, one view.} Twelve repairable problems in six pairs, and three runs per runtime scenario, can show only large
+differences. One coding-agent session wrote the sixteen upgrade problems and the ten everyday failures, and the author approved them, so the choice of problems and of right answers reflects one
+view. One model, one quantization and one temperature were tested. The evidence comes from our own KB, so the results show
+the case in which an entry exists. \emph{The instruction} forbids outside knowledge and is hard on the question without evidence; the added
+test softens this, but it was thought of after the results.}
+
+\aidraft{\emph{Live runs are not daily use.} A script approved every pick, so no person was tested, and a person might have stopped a wrong
+change or approved another. The applications were minutes old and \sysname had seen them being created, which can make its list
+shorter than in a cluster that was in use before. The everyday failures were set up, not collected from practice.}
 
 \aidraft{\emph{Baselines.} The scanners ran offline on files derived from each snapshot, so their live
 collectors were not exercised. \emph{External validity.} The runs use few network plugins, versions

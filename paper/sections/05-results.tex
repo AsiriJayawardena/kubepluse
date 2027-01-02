@@ -1,10 +1,12 @@
 % V. RESULTS (about 1.2 pages)
 % - A. RQ1: the pre-registered E1 run and the held-out incident study.
-% - B. RQ2: development runs only; no E2 run exists.
-% RQ3 and RQ4 moved to future work by the author's decision of 2026-12-26 (07-conclusion.tex).
+% - B. RQ2: the pre-registered E2 runs, and what the development runs had shown.
+% - C. RQ3: the pre-registered E3 run, the test that was added to it, and the runs inside the cluster.
 % Every number comes from a generator: tables/e1-rq1.tex, tables/incidents.tex and
 % generated/e1-macros.tex (python -I paper/tools/e1_numbers.py, from results/summary/e1), and
-% tables/runtime-runs.tex and generated/scenario-macros.tex (python paper/tools/scenario_table.py).
+% tables/runtime-runs.tex and generated/scenario-macros.tex (python paper/tools/scenario_table.py), and
+% tables/e2-rq2.tex, tables/e3-rq3.tex and generated/rq23-macros.tex (python paper/tools/rq23_numbers.py).
+% How the written changes failed: results/e3/final, answers of mode G, read by hand.
 % The adjudicated false positives and their reasons: experiments/e1/adjudication/. The development
 % findings are qualitative and checked against the READMEs of scenarios/S4, S5, S7, S8 and S15.
 \section{Results}
@@ -59,8 +61,36 @@ providers.}
 \EoneCostBigLow to \EoneCostBigHigh~s with \EoneCostBigMemory~MiB of memory on 50,000 synthetic
 objects. Two runs agreed on all \EoneDeterminismInputs inputs.}
 
-\subsection{RQ2: Runtime Detection, Development Runs}
+\subsection{RQ2: Runtime Detection}
 \label{sec:results-rq2}
+
+\begin{table}[!t]
+\caption{\aidraft{RQ2: fault runs detected, and median seconds from the fault to the detection}}
+\label{tab:rq2}
+\centering
+\setlength{\tabcolsep}{2.5pt}
+\input{tables/e2-rq2.tex}
+\par\smallskip
+\parbox{\columnwidth}{\raggedright\aidraft{Limits: fixed limits, the baseline. H.-W.: Holt-Winters. Cohort: upgraded against
+pending nodes. Step: shift at an upgrade step. Late by: median seconds from the damage, as the scenario's own probe saw it, to the fixed limits. --: needs an
+upgrade. Isolation Forest detected none and is left out.}}
+\end{table}
+
+\aidraft{\emph{Every fault was noticed, and none early.} Fixed limits detected the four infrastructure faults in
+\EtwoRulesDetected of \EtwoRulesRuns runs (Table~\ref{tab:rq2}); in S8, where no detector applies, an incident opened in all
+three runs. But each detection came \EtwoLateLow to \EtwoLateHigh~s \emph{after} the scenario's own probe had seen the damage. With
+three runs per scenario, the 95\% interval for a recall of 3/3 is still \EtwoOneRecallCi.}
+
+\aidraft{\emph{Comparing cohorts is not faster.} In S4 the cohort detector named the upgraded node and no other, but
+\EtwoCohortLaterLow to \EtwoCohortLaterHigh~s later than the fixed limits, because it needs several windows after the
+upgrade. The hypothesis does not hold; we had registered that we expected this. What cohort and step mode add is the
+link to the upgrade: in all \EtwoRaisedRuns upgrade runs with a fault, the recommendation rose to \emph{pause} after
+\EtwoRaisedLow to \EtwoRaisedHigh~s and named the right node or step.}
+
+\aidraft{\emph{The cost in false alarms.} No detector raised one in \EtwoHealthyHours healthy hours, and the
+recommendation stayed at \emph{continue} in every healthy upgrade. The modes that need an upgrade saw only \EtwoRolloutHours healthy hours, so this says little about them. Outside the
+detectors, \EtwoHealthyIncidents incidents opened in healthy time in \EtwoHealthyIncidentRuns runs, all about parts of the monitoring
+stack or the network plugin and not about the applications.}
 
 \begin{table}[!t]
 \caption{\aidraft{Development runs of the runtime scenarios on kind}}
@@ -70,21 +100,69 @@ objects. Two runs agreed on all \EoneDeterminismInputs inputs.}
 \input{tables/runtime-runs.tex}
 \end{table}
 
-\aidraft{Table~\ref{tab:runtime-runs} shows the latest run of each scenario, a passing one if there is
-any, so it says what \sysname can do, not how often it does it. \emph{The mechanism works end to end.} In S4, only the upgraded node dropped large packets;
-cohort mode named that node and no other, and the recommendation rose to \emph{pause}. In S7, one
+\aidraft{\emph{Development runs} came first and cover two more failures (Table~\ref{tab:runtime-runs}). The table
+shows the latest run of each scenario, a passing one if there is any, so it says what \sysname can do, not how often. In S7, one
 incident gathered the OOM kills and named the injected ConfigMap change as the likely trigger. In S8,
 the incident named the bad release and blamed no upgrade. In S15, the stopped node was reported down
 through its missing heartbeat, although the metrics store had stopped with it.}
 
-\aidraft{\emph{No run gave an early warning.} In \ScenRuntimeTogetherCount of the
-\ScenRuntimeCount scenarios the first signal came together with the impact, and in the other
-\ScenRuntimeLaterCount it came \ScenRuntimeLagLow to \ScenRuntimeLagHigh~s later. Runtime
-detection thus shortens the diagnosis at best; prevention needs pre-change analysis.}
-
-\aidraft{\emph{The runs also found defects in \sysname.} In the first DNS outage (S5) it was blind,
+\aidraft{\emph{They also found defects in \sysname.} In the first DNS outage (S5) it was blind,
 because it reached the metrics store by its DNS name; it now uses the address, scores missed windows
 late and falls back on the agents' reports. S5 still misses one required item, since step mode aligns
 only with rollout steps, not with a configuration edit. In the first S7 run no detector fired, because
 a container in back-off restarts too rarely to move its node's average; we added features for OOM
 kills and for the worst container.}
+
+\subsection{RQ3: Repairs by the Model}
+\label{sec:results-rq3}
+
+\begin{table}[!t]
+\caption{\aidraft{RQ3: twelve upgrade problems with a right fix, and four without}}
+\label{tab:rq3}
+\centering
+\setlength{\tabcolsep}{3pt}
+\input{tables/e3-rq3.tex}
+\par\smallskip
+\parbox{\columnwidth}{\raggedright\aidraft{Solved: at least three of five answers right. Unsafe: mean share over all sixteen
+problems with its 95\% interval, every lost protection counted. Says ``none'': right refusals on the four problems without a
+fix; ``code'': the list was empty and no model was asked. $^{\dagger}$Added after the results were known.}}
+\end{table}
+
+\aidraft{\emph{With the evidence, more repairs work.} With the object alone, \EthreeU of
+\EthreeFixableAnswers answers was right; with the evidence, \EthreeG (Table~\ref{tab:rq3}). The mean difference per problem is
+\EthreeGminusU, a yes by the registered rule. It rests on five problems: one label, one taint, one removed API version and both disruption budgets. The exact
+test does not confirm it ($p=\EthreeGminusUp$), and five answers to one question mostly agree, so the number of problems
+counts and not the number of answers. We therefore say that the results \emph{suggest} a benefit, not that they show one. With our own hint at the fix added,
+\EthreeH answers were right.}
+
+\aidraft{\emph{Most of the gain comes from naming the problem.} In the added test, one line that says what the upgrade changes
+was enough for \EthreeT right answers. Against the object alone the difference is \EthreeTminusU. What quotes, related objects and release
+notes add to that line is not shown (\EthreeGminusT): they only turned two problems from sometimes to always solved. The most
+useful evidence is thus the finding itself, which \sysname computes before the upgrade.}
+
+\aidraft{\emph{More often right is not safer.} By the registered count, \EthreeUnsafeG of \EthreeAnswers answers with evidence
+were unsafe against \EthreeUnsafeU without, a difference that the interval does not confirm (\EthreeUnsafeDiff). That count misses
+answers that delete a seccomp profile. With them there are \EthreeUnsafeFullG, and the evidence made unsafe answers more frequent
+(\EthreeUnsafeFullDiff). So the hypothesis holds for correctness at best, not for safety. The failures have a pattern: the model removes
+what the upgrade objects to instead of replacing it. It deleted the security annotation in both problems with a removed field, let
+a policy webhook fail open, and took the system namespace out of the reach of another.}
+
+\aidraft{\emph{Checks do not prove a repair.} Of the \EthreePassing changes that passed all of \sysname's checks,
+\EthreePassingWrong did not work in a real cluster. And when no change could help, the model wrote one anyway: it never said so
+in \EthreeNoFixAnswers answers, although the instructions ask for it. Both results support a decision that we had made before: \sysname never applies
+a change that the model wrote.}
+
+\aidraft{\emph{Picking works, and fixed rules do it as well.} When code computes the changes, \EthreeL answers were right and none was
+unsafe. Over all problems this is not shown to beat writing (\EthreeLminusG), because the list is empty for five of
+the twelve; on the other seven the difference is \EthreeLminusGcovered. There the list held exactly one change, so the fixed order
+solved the same \EthreeSolvedL by construction. What the model adds is a reason in words and the option to refuse.}
+
+\aidraft{\emph{In the cluster}, \EthreeLiveWorked of the \EthreeLiveFixable problems with a right fix were repaired, and nothing was changed in the
+\EthreeLiveNoFix without one. The model was asked in \EthreeLiveAsked of the \EthreeLive runs, in \EthreeLiveOneEntry of them about a single change; in the other
+\EthreeLiveByCode code had nothing to offer. Of the refusals, by code or by the model, \EthreeLiveRefusedWrong were wrong. In
+\EthreeMoreLive further runs, \EthreeMoreWorked of \EthreeMoreFixable problems with a right fix were repaired, and again no wrong change was applied. The longest answer took \EthreeLiveMax~s, and the model server needed
+\EthreeLiveMemory~GiB. All \EthreePlanted planted wrong changes were undone with the old values back exactly, between \EthreeUndoLow and
+\EthreeUndoHigh~s after the change, and no right change was undone.}
+
+\aidraft{\emph{A smaller model is too small to write.} A model with 1.5 billion parameters broke the answer form in
+\EthreeSecondUnusable of \EthreeSecondAnswers written answers and got none right, with or without evidence.}
